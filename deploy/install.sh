@@ -246,6 +246,10 @@ install_config() {
 
 install_composer_dependencies() {
     local frankenphp="/usr/local/bin/vps-panel-frankenphp"
+    set_panel_permissions
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/vendor"
+    runuser -u "$PANEL_USER" -- test -w "$PANEL_DIR/vendor" \
+        || die "o usuário $PANEL_USER não pode escrever em $PANEL_DIR/vendor"
     runuser -u "$PANEL_USER" -- env HOME="$PANEL_DIR" \
         "$frankenphp" php-cli /usr/bin/composer \
         --working-dir="$PANEL_DIR" install --no-dev --no-interaction --prefer-dist --optimize-autoloader
