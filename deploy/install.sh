@@ -72,6 +72,11 @@ ensure_directories() {
     install -d -m 0750 -o root -g "$PANEL_USER" "$PANEL_CONFIG_DIR"
 }
 
+set_panel_permissions() {
+    chown -R "$PANEL_USER:$PANEL_USER" "$PANEL_DIR"
+    chmod 0750 "$PANEL_DIR" "$PANEL_DIR/data" "$PANEL_DIR/config" "$PANEL_DIR/public"
+}
+
 ensure_secret_key() {
     local key_path="$PANEL_CONFIG_DIR/env.key"
     if [[ ! -e "$key_path" ]]; then
@@ -281,6 +286,7 @@ main() {
     ensure_directories
     ensure_secret_key
     download_panel
+    set_panel_permissions
     download_frankenphp
     install_composer_dependencies
     check_port "$PANEL_PORT"
@@ -288,8 +294,6 @@ main() {
     install_config
     install_wrapper
     install_maintenance_cron
-    chown -R "$PANEL_USER:$PANEL_USER" "$PANEL_DIR"
-    chmod 0750 "$PANEL_DIR" "$PANEL_DIR/data" "$PANEL_DIR/config" "$PANEL_DIR/public"
 
     systemctl daemon-reload
     systemctl enable --now vps-panel.service
