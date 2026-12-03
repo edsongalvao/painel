@@ -1,0 +1,17 @@
+{
+  "name": "avantiphp/vpsadmin",
+  "description": "Painel administrativo single-node para VPS Linux",
+  "type": "project",
+  "require": {
+    "php": "^8.4",
+    "cboden/ratchet": "^0.4.4"
+  },
+  "autoload": {
+    "psr-4": {
+      "Panel\\": "src/"
+    }
+  },
+  "scripts": {
+    "lint": "php -l public/index.php && php -l config/frankenphp-worker.php && php -l src/Console/CommandRunner.php && php -l src/Console/WebSocketApp.php && php -l bin/console-server.php"
+  }
+}

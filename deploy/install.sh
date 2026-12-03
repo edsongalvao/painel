@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+readonly PANEL_REPO="${PANEL_REPO:-avantiphp/vpsadmin}"
+readonly PANEL_REF="${PANEL_REF:-main}"
+readonly PANEL_DIR="${PANEL_DIR:-/opt/vps-panel}"
+readonly PANEL_CONFIG_DIR="/etc/vps-panel"
+readonly PANEL_USER="panel-user"
+readonly FRANKENPHP_VERSION="${FRANKENPHP_VERSION:-v1.14.1}"
+readonly FRANKENPHP_X86_SHA256="${FRANKENPHP_X86_SHA256:-b397b0375ae89679ff1fa5a308f57d212283b355752d15072a78b04e70e11cb3}"
+readonly FRANKENPHP_ARM_SHA256="${FRANKENPHP_ARM_SHA256:-3ff15c7ea881143cbdfe5cf8647abfcbb038cead0dc3829b0e34a07f0245f8a4}"
+readonly PANEL_PORT="${PANEL_PORT:-8080}"
+
+die() {
+    echo "Erro: $*" >&2
+    exit 1
+}
+
+require_root() {
+    if [[ "$(id -u)" -ne 0 ]]; then
+        die "execute com sudo -E bash"
+    fi
+}
+
+detect_os() {
+    if [[ ! -r /etc/os-release ]]; then
+        die "não foi possível detectar o sistema operacional"
+    fi
+    # shellcheck disable=SC1091
+    source /etc/os-release
+    if [[ "$ID" != "ubuntu" && "$ID" != "debian" ]]; then
+        die "distribuição não suportada: ${PRETTY_NAME:-$ID}"
+    fi
+    if [[ "$ID" == "ubuntu" && "$VERSION_ID" != "22.04" && "$VERSION_ID" != "24.04" ]]; then
+        die "Ubuntu suportado: 22.04 ou 24.04 (detectado $VERSION_ID)"
+    fi
+    if [[ "$ID" == "debian" && "$VERSION_ID" != "12" ]]; then
+        die "Debian suportado: 12 (detectado $VERSION_ID)"
+    fi
+}
+
+install_packages() {
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y ca-certificates curl git sqlite3 ufw tar jq rsync cron util-linux iproute2 composer
+
+    if ! command -v docker >/dev/null 2>&1; then
+        apt-get install -y docker.io
+    fi
+    if ! docker compose version >/dev/null 2>&1; then
+        apt-get install -y docker-compose-plugin || true
+    fi
+}
+
+ensure_user() {
+    if ! getent group "$PANEL_USER" >/dev/null; then
+        groupadd --system "$PANEL_USER"
+    fi
+    if ! id "$PANEL_USER" >/dev/null 2>&1; then
+        useradd --system --gid "$PANEL_USER" --home-dir "$PANEL_DIR" --shell /usr/sbin/nologin "$PANEL_USER"
+    fi
+    if getent group docker >/dev/null; then
+        usermod -aG docker "$PANEL_USER"
+    fi
+}
+
+ensure_directories() {
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/data"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/config"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/public"
+    install -d -m 0750 -o root -g "$PANEL_USER" "$PANEL_CONFIG_DIR"
+}
+
+ensure_secret_key() {
+    local key_path="$PANEL_CONFIG_DIR/env.key"
+    if [[ ! -e "$key_path" ]]; then
+        local temporary
+        temporary="$(mktemp)"
+        head -c 32 /dev/urandom > "$temporary"
+        [[ "$(wc -c < "$temporary")" -eq 32 ]] || die "não foi possível gerar a chave de ambiente"
+        install -m 0600 -o "$PANEL_USER" -g "$PANEL_USER" "$temporary" "$key_path"
+        rm -f "$temporary"
+    else
+        [[ -f "$key_path" && ! -L "$key_path" ]] || die "caminho da chave de ambiente inválido"
+        [[ "$(wc -c < "$key_path")" -eq 32 ]] || die "chave de ambiente existente tem tamanho inválido"
+        chown "$PANEL_USER:$PANEL_USER" "$key_path"
+        chmod 0600 "$key_path"
+    fi
+}
+
+download_panel() {
+    local work_dir archive archive_name url extract_dir
+    work_dir="$(mktemp -d)"
+
+    if [[ "$PANEL_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        archive_name="vpsadmin-${PANEL_REF}.tar.gz"
+        url="https://github.com/${PANEL_REPO}/releases/download/${PANEL_REF}"
+        archive="$work_dir/$archive_name"
+        if ! curl -fsSL "$url/$archive_name" -o "$archive"; then
+            rm -rf "$work_dir"
+            die "não foi possível baixar o artefato do release ${PANEL_REF}"
+        fi
+        if ! curl -fsSL "$url/SHA256SUMS" -o "$work_dir/SHA256SUMS"; then
+            rm -rf "$work_dir"
+            die "não foi possível baixar o checksum do release ${PANEL_REF}"
+        fi
+
+        local expected actual
+        expected="$(awk -v name="$archive_name" '$2 == name { print $1; found = 1 } END { if (!found) exit 1 }' "$work_dir/SHA256SUMS")" || {
+            rm -rf "$work_dir"
+            die "checksum ausente para $archive_name"
+        }
+        [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || {
+            rm -rf "$work_dir"
+            die "checksum inválido para $archive_name"
+        }
+        actual="$(sha256sum "$archive" | awk '{print $1}')"
+        [[ "$actual" == "$expected" ]] || {
+            rm -rf "$work_dir"
+            die "checksum inválido do release (esperado $expected, obtido $actual)"
+        }
+    else
+        archive="$work_dir/source.tar.gz"
+        url="https://github.com/${PANEL_REPO}/archive/${PANEL_REF}.tar.gz"
+        if ! curl -fsSL "$url" -o "$archive"; then
+            rm -rf "$work_dir"
+            die "não foi possível baixar o código na referência ${PANEL_REF}"
+        fi
+    fi
+
+    if ! tar -tzf "$archive" >/dev/null; then
+        rm -rf "$work_dir"
+        die "arquivo de instalação inválido"
+    fi
+
+    extract_dir="$work_dir/extracted"
+    mkdir "$extract_dir"
+    if ! tar -xzf "$archive" -C "$extract_dir" --strip-components=1; then
+        rm -rf "$work_dir"
+        die "não foi possível extrair o arquivo de instalação"
+    fi
+
+    rsync_available=false
+    if command -v rsync >/dev/null 2>&1; then
+        rsync_available=true
+    fi
+
+    if [[ "$rsync_available" == true ]]; then
+        rsync -a --delete \
+            --exclude '.git' --exclude 'docs' --exclude 'data/' \
+            "$extract_dir/" "$PANEL_DIR/"
+    else
+        cp -a "$extract_dir/." "$PANEL_DIR/"
+    fi
+
+    rm -rf "$work_dir"
+}
+
+download_frankenphp() {
+    local arch asset expected
+    arch="$(dpkg --print-architecture)"
+    case "$arch" in
+        amd64)
+            asset="frankenphp-linux-x86_64"
+            expected="$FRANKENPHP_X86_SHA256"
+            ;;
+        arm64)
+            asset="frankenphp-linux-aarch64"
+            expected="$FRANKENPHP_ARM_SHA256"
+            ;;
+        *)
+            die "arquitetura não suportada: $arch"
+            ;;
+    esac
+
+    local target="/usr/local/bin/vps-panel-frankenphp"
+    local temporary
+    temporary="$(mktemp)"
+    local url="https://github.com/php/frankenphp/releases/download/${FRANKENPHP_VERSION}/${asset}"
+
+    curl -fsSL "$url" -o "$temporary"
+    chmod 0755 "$temporary"
+
+    local actual
+    actual="$(sha256sum "$temporary" | awk '{print $1}')"
+    [[ "$actual" == "$expected" ]] || die "checksum inválido do FrankenPHP (esperado $expected, obtido $actual)"
+
+    install -m 0755 -o root -g root "$temporary" "$target"
+    rm -f "$temporary"
+
+    "$target" php-cli -r 'echo PHP_VERSION;' >/tmp/vps-panel-php-version
+    if ! grep -q '^8\.4\.' /tmp/vps-panel-php-version; then
+        die "o binário não fornece PHP 8.4 (versão: $(cat /tmp/vps-panel-php-version))"
+    fi
+    rm -f /tmp/vps-panel-php-version
+    "$target" php-cli -r 'exit(function_exists("proc_open") ? 0 : 1);' \
+        || die "o FrankenPHP precisa disponibilizar proc_open para o console restrito"
+}
+
+check_port() {
+    local port="$1"
+    if command -v ss >/dev/null 2>&1 && ss -ltn "( sport = :${port} )" | tail -n +2 | grep -q .; then
+        die "porta ${port} ocupada; a instalação não irá substituir o proxy existente"
+    fi
+}
+
+install_config() {
+    local caddyfile service_file console_service_file
+    caddyfile="$(mktemp)"
+    service_file="$(mktemp)"
+    console_service_file="$(mktemp)"
+
+    sed \
+        -e "s#^127\\.0\\.0\\.1:8080 #127.0.0.1:${PANEL_PORT} #" \
+        -e "s#/opt/vps-panel#$PANEL_DIR#g" \
+        "$PANEL_DIR/config/Caddyfile" > "$caddyfile"
+
+    sed \
+        -e "s#^WorkingDirectory=/opt/vps-panel$#WorkingDirectory=$PANEL_DIR#" \
+        -e "s#^ReadWritePaths=/opt/vps-panel/data#ReadWritePaths=$PANEL_DIR/data#" \
+        "$PANEL_DIR/config/systemd/vps-panel.service" > "$service_file"
+
+    sed \
+        -e "s#^WorkingDirectory=/opt/vps-panel$#WorkingDirectory=$PANEL_DIR#" \
+        -e "s#/opt/vps-panel#$PANEL_DIR#g" \
+        "$PANEL_DIR/config/systemd/vps-panel-console.service" > "$console_service_file"
+
+    install -m 0640 -o root -g "$PANEL_USER" "$caddyfile" "$PANEL_CONFIG_DIR/Caddyfile"
+    install -m 0644 -o root -g root "$service_file" /etc/systemd/system/vps-panel.service
+    install -m 0644 -o root -g root "$console_service_file" /etc/systemd/system/vps-panel-console.service
+    rm -f "$caddyfile" "$service_file" "$console_service_file"
+}
+
+install_composer_dependencies() {
+    local frankenphp="/usr/local/bin/vps-panel-frankenphp"
+    runuser -u "$PANEL_USER" -- env HOME="$PANEL_DIR" \
+        "$frankenphp" php-cli /usr/bin/composer \
+        --working-dir="$PANEL_DIR" install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+}
+
+install_wrapper() {
+    install -m 0750 -o root -g root "$PANEL_DIR/bin/panel-wrapper.sh" /usr/local/bin/panel-wrapper
+
+    local ssh_user="${PANEL_SSH_USER:-${SUDO_USER:-}}"
+    if [[ -n "$ssh_user" && "$ssh_user" != "root" ]] && getent passwd "$ssh_user" >/dev/null; then
+        printf '%s\n' "$ssh_user" > "$PANEL_CONFIG_DIR/ssh-user"
+        chmod 0640 "$PANEL_CONFIG_DIR/ssh-user"
+        chown root:"$PANEL_USER" "$PANEL_CONFIG_DIR/ssh-user"
+    fi
+
+    cat > /etc/sudoers.d/panel-wrapper <<'EOF'
+panel-user ALL=(root) NOPASSWD: /usr/local/bin/panel-wrapper *
+EOF
+    chmod 0440 /etc/sudoers.d/panel-wrapper
+    visudo -cf /etc/sudoers.d/panel-wrapper
+}
+
+install_maintenance_cron() {
+    cat > /etc/cron.d/vps-panel-maintenance <<EOF
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+15 3 * * * panel-user /usr/bin/flock -n $PANEL_DIR/data/maintenance.lock /usr/local/bin/vps-panel-frankenphp php-cli $PANEL_DIR/bin/maintenance-cli.php --all 2>&1 | /usr/bin/logger -t vps-panel-maintenance
+EOF
+    chmod 0644 /etc/cron.d/vps-panel-maintenance
+    systemctl enable --now cron
+}
+
+main() {
+    require_root
+    detect_os
+    install_packages
+    ensure_user
+    ensure_directories
+    ensure_secret_key
+    download_panel
+    download_frankenphp
+    install_composer_dependencies
+    check_port "$PANEL_PORT"
+    check_port 8081
+    install_config
+    install_wrapper
+    install_maintenance_cron
+    chown -R "$PANEL_USER:$PANEL_USER" "$PANEL_DIR"
+    chmod 0750 "$PANEL_DIR" "$PANEL_DIR/data" "$PANEL_DIR/config" "$PANEL_DIR/public"
+
+    systemctl daemon-reload
+    systemctl enable --now vps-panel.service
+    systemctl enable --now vps-panel-console.service
+
+    echo "VPS Admin instalado em $PANEL_DIR"
+    echo "Painel disponível em http://127.0.0.1:${PANEL_PORT}"
+}
+
+main "$@"

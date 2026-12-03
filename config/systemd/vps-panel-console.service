@@ -1,0 +1,22 @@
+[Unit]
+Description=VPS Admin restricted console WebSocket
+After=network-online.target docker.service vps-panel.service
+Wants=network-online.target vps-panel.service
+
+[Service]
+Type=simple
+User=panel-user
+Group=panel-user
+WorkingDirectory=/opt/vps-panel
+ExecStart=/usr/local/bin/vps-panel-frankenphp php-cli -d memory_limit=64M /opt/vps-panel/bin/console-server.php
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/vps-panel/data /var/run/docker.sock
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

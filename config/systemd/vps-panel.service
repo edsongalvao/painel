@@ -1,0 +1,21 @@
+[Unit]
+Description=VPS Admin Panel (FrankenPHP Worker)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=panel-user
+Group=panel-user
+WorkingDirectory=/opt/vps-panel
+ExecStart=/usr/local/bin/vps-panel-frankenphp run --config /etc/vps-panel/Caddyfile
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/vps-panel/data /var/run/docker.sock
+
+[Install]
+WantedBy=multi-user.target
