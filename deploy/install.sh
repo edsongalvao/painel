@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly PANEL_REPO="${PANEL_REPO:-avantiphp/vpsadmin}"
+readonly PANEL_REPO="${PANEL_REPO:-edsongalvao/painel}"
 readonly PANEL_REF="${PANEL_REF:-main}"
 readonly PANEL_DIR="${PANEL_DIR:-/opt/vps-panel}"
 readonly PANEL_CONFIG_DIR="/etc/vps-panel"
@@ -139,6 +139,11 @@ download_panel() {
     if ! tar -xzf "$archive" -C "$extract_dir" --strip-components=1; then
         rm -rf "$work_dir"
         die "não foi possível extrair o arquivo de instalação"
+    fi
+
+    if [[ ! -f "$extract_dir/composer.json" ]]; then
+        rm -rf "$work_dir"
+        die "o artefato de ${PANEL_REPO}@${PANEL_REF} não contém composer.json; verifique PANEL_REPO e PANEL_REF"
     fi
 
     rsync_available=false

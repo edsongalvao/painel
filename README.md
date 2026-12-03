@@ -17,7 +17,7 @@ Painel administrativo single-node para Ubuntu 22.04/24.04 LTS e Debian 12.
 Durante a instalação, o usuário não-root que invocou `sudo` será o alvo padrão do gerenciamento de chaves públicas. Para selecionar outro usuário existente, defina `PANEL_SSH_USER` antes de executar o instalador.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/avantiphp/vpsadmin/main/deploy/install.sh | sudo -E bash
+curl -fsSL https://raw.githubusercontent.com/edsongalvao/painel/main/deploy/install.sh | sudo -E bash
 ```
 
 Esse comando usa `main`, uma referência mutável apropriada para instalação de desenvolvimento. Para produção, fixe uma tag estável conforme [docs/release.md](docs/release.md).
@@ -29,6 +29,7 @@ O padrão serve o painel em `127.0.0.1:8080`. O instalador não altera Caddy/Ngi
 ## Variáveis opcionais
 
 ```bash
+PANEL_REPO=edsongalvao/painel
 PANEL_REF=main
 PANEL_DIR=/opt/vps-panel
 PANEL_PORT=8080

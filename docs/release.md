@@ -41,7 +41,7 @@ Instalações de desenvolvimento podem continuar usando `PANEL_REF=main`. Para p
 
 ```bash
 PANEL_REF=vX.Y.Z
-curl -fsSL "https://raw.githubusercontent.com/avantiphp/vpsadmin/${PANEL_REF}/deploy/install.sh" |
+curl -fsSL "https://raw.githubusercontent.com/edsongalvao/painel/${PANEL_REF}/deploy/install.sh" |
   sudo -E env PANEL_REF="$PANEL_REF" bash
 ```
 

@@ -288,7 +288,7 @@ Console, proxy avançado e prescrições de deploy não devem ser iniciados ante
 ## 5. Comandos de instalação previstos
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/avantiphp/vpsadmin/main/deploy/install.sh | sudo -E bash
+curl -fsSL https://raw.githubusercontent.com/edsongalvao/painel/main/deploy/install.sh | sudo -E bash
 ```
 
 FrankenPHP pode ser instalado pelo mecanismo oficial fornecido pelo produto:
