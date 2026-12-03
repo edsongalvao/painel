@@ -189,11 +189,13 @@ download_frankenphp() {
     install -m 0755 -o root -g root "$temporary" "$target"
     rm -f "$temporary"
 
-    "$target" php-cli -r 'echo PHP_VERSION;' >/tmp/vps-panel-php-version
-    if ! grep -q '^8\.4\.' /tmp/vps-panel-php-version; then
-        die "o binário não fornece PHP 8.4 (versão: $(cat /tmp/vps-panel-php-version))"
+    # O FrankenPHP mais recente embute PHP 8.6; o projeto exige ^8.4 (>= 8.4 e < 9.0).
+    local php_version
+    php_version="$("$target" php-cli -r 'echo PHP_VERSION;')" \
+        || die "não foi possível executar o PHP embutido no FrankenPHP"
+    if ! "$target" php-cli -r 'exit(PHP_VERSION_ID >= 80400 && PHP_VERSION_ID < 90000 ? 0 : 1);'; then
+        die "o binário não fornece PHP >= 8.4 e < 9.0 (versão: ${php_version})"
     fi
-    rm -f /tmp/vps-panel-php-version
     "$target" php-cli -r 'exit(function_exists("proc_open") ? 0 : 1);' \
         || die "o FrankenPHP precisa disponibilizar proc_open para o console restrito"
 }

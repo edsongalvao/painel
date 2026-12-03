@@ -3,7 +3,7 @@
 **Versão:** 1.3  
 **Última atualização:** 2026-12-03  
 **Público-alvo:** Engenharia, Produto e Agentes de Desenvolvimento  
-**Arquitetura definida:** Single-node instalado na própria VPS Linux. O painel usa PHP 8.4 executado pelo FrankenPHP em Worker mode, com Caddy integrado para servir a aplicação; SQLite em WAL mode; Tailwind CSS, DaisyUI, Alpine.js, HTMX e xterm.js; SSE para métricas/logs e WebSocket isolado para o console; e Docker (`/var/run/docker.sock`) para cargas gerenciadas. Sistemas-alvo: Ubuntu 22.04/24.04 LTS ou Debian 12. Os assets serão distribuídos em assets compilados no release, sem Node.js no host.
+**Arquitetura definida:** Single-node instalado na própria VPS Linux. O painel usa PHP 8.4 ou superior (série 8.x) executado pelo FrankenPHP em Worker mode, com Caddy integrado para servir a aplicação; SQLite em WAL mode; Tailwind CSS, DaisyUI, Alpine.js, HTMX e xterm.js; SSE para métricas/logs e WebSocket isolado para o console; e Docker (`/var/run/docker.sock`) para cargas gerenciadas. Sistemas-alvo: Ubuntu 22.04/24.04 LTS ou Debian 12. Os assets serão distribuídos em assets compilados no release, sem Node.js no host.
 
 ---
 
@@ -18,7 +18,7 @@ Gerenciar uma VPS Linux enxuta (1 GB a 4 GB de RAM) obriga a escolher entre:
 
 ### A Visão
 
-Entregar um painel de controle single-node, ultraleve, dark-first e estilo Runway, implementado em PHP 8.4 e servido pelo **FrankenPHP em Worker mode**, com SQLite, Tailwind CSS, Alpine.js, HTMX e Docker. O runtime próprio do painel é FrankenPHP; o preset `php-frankenphp` para aplicações de usuários é uma capacidade separada de deploy e não define o runtime do painel.
+Entregar um painel de controle single-node, ultraleve, dark-first e estilo Runway, implementado em PHP 8.4 ou superior (série 8.x) e servido pelo **FrankenPHP em Worker mode**, com SQLite, Tailwind CSS, Alpine.js, HTMX e Docker. O runtime próprio do painel é FrankenPHP; o preset `php-frankenphp` para aplicações de usuários é uma capacidade separada de deploy e não define o runtime do painel.
 
 O painel opera diretamente na VPS com baixo consumo de memória. Deve permitir autenticação com RBAC (`admin` / `operator`), telemetria com histórico, deploy via Docker Compose com presets, configuração de proxy reverso/SSL, gestão de `.env` criptografado (AES-256-GCM), bancos de dados em Docker, firewall UFW, chaves SSH, logs, rotinas agendadas via CLI e console web com reautenticação.
 
@@ -63,14 +63,14 @@ O FrankenPHP será executado em Worker mode sob `systemd`, com usuário sem priv
 
 ### 3.5. Instalação Idempotente e Manutenção Agendada
 
-* **RF-13 (Instalador Idempotente `install.sh`):** Script para Ubuntu 22.04/24.04 LTS e Debian 12 que instala dependências de sistema (`sqlite3`, `ufw`, `docker` e `docker-compose-plugin`), instala uma versão fixada do FrankenPHP com PHP 8.4 em Worker mode, valida as extensões necessárias (incluindo `PDO_SQLite`, `OpenSSL`, `cURL` e `mbstring`), cria o usuário não privilegiado (`panel-user`), configura `/etc/sudoers.d/panel-wrapper` (`visudo -cf`) e registra a unidade `systemd` (`vps-panel.service`). O instalador deve falhar com mensagem acionável se não puder obter ou validar o runtime e suas extensões; não deve recorrer silenciosamente a PHP-FPM ou a outro servidor.
+* **RF-13 (Instalador Idempotente `install.sh`):** Script para Ubuntu 22.04/24.04 LTS e Debian 12 que instala dependências de sistema (`sqlite3`, `ufw`, `docker` e `docker-compose-plugin`), instala uma versão fixada do FrankenPHP com PHP 8.4 ou superior (série 8.x) em Worker mode, valida as extensões necessárias (incluindo `PDO_SQLite`, `OpenSSL`, `cURL` e `mbstring`), cria o usuário não privilegiado (`panel-user`), configura `/etc/sudoers.d/panel-wrapper` (`visudo -cf`) e registra a unidade `systemd` (`vps-panel.service`). O instalador deve falhar com mensagem acionável se não puder obter ou validar o runtime e suas extensões; não deve recorrer silenciosamente a PHP-FPM ou a outro servidor.
 * **RF-14 (Manutenção via CLI `bin/maintenance-cli.php`):** Execução manual ou via `cron` (`--backup`, `--prune`, `--all`) para dumps de bancos (`.sql.gz` / `.rdb`) com retenção de 7 dias e limpeza de containers parados (`> 24h`) e imagens órfãs (`dangling`). As rotinas CLI devem usar a mesma versão de PHP compatível com a aplicação e não depender do ciclo de vida de uma requisição web.
 
 ---
 
 ## 4. Requisitos Não-Funcionais e Padrões Técnicos
 
-* **RNF-01 (FrankenPHP e PHP):** FrankenPHP é o runtime obrigatório do painel, usando Caddy integrado e Worker mode para servir a aplicação em PHP 8.4. Todos os arquivos `.php` devem usar `declare(strict_types=1);` e PSR-4 (`Panel\`). O instalador deve fixar/registrar a versão utilizada e validar PHP 8.4. Não usar PHP-FPM como runtime alternativo implícito.
+* **RNF-01 (FrankenPHP e PHP):** FrankenPHP é o runtime obrigatório do painel, usando Caddy integrado e Worker mode para servir a aplicação em PHP 8.4 ou superior (série 8.x). Todos os arquivos `.php` devem usar `declare(strict_types=1);` e PSR-4 (`Panel\`). O instalador deve fixar/registrar a versão utilizada e validar PHP 8.4 ou superior (série 8.x). Não usar PHP-FPM como runtime alternativo implícito.
 * **RNF-02 (Frontend sem build):** Sem Node.js/NPM/Webpack/Vite/SPA no processo de build ou instalação do painel. Tailwind CSS, Alpine.js e HTMX devem ser servidos de forma compatível com a estratégia de assets escolhida para o produto, sem exigir compilação de frontend no host.
 * **RNF-03 (SQLite Limpo):** Tabelas sem prefixo (`users`, `sessions`, `audit_logs`, `apps`, `databases`, `firewall_rules`, `metric_samples`) acessadas via PDO com prepared statements. O arquivo do banco e seus diretórios devem ter permissões restritas ao usuário do painel.
 * **RNF-04 (Segurança de Execução):** Processo FrankenPHP/web sem privilégios de `root`; comunicação com Docker via `/var/run/docker.sock` e wrapper de comandos com privilégio mínimo; sem concatenação insegura de entrada do usuário em comandos shell. O acesso ao socket Docker deve ser tratado como privilégio elevado e documentado, não como isolamento de segurança.

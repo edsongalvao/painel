@@ -4,13 +4,13 @@ Painel administrativo single-node para Ubuntu 22.04/24.04 LTS e Debian 12.
 
 ## Arquitetura da Fase 1
 
-- FrankenPHP PHP 8.4 em Worker mode
+- FrankenPHP PHP 8.4 ou superior (série 8.x) em Worker mode
 - Caddy integrado
 - SQLite em WAL mode
 - Execução por `systemd` como `panel-user`
 - Docker e Docker Compose Plugin
 - Assets locais sem Node.js no host
-- Binário FrankenPHP fixado em `v1.14.1` e validado por checksum
+- Binário FrankenPHP fixado em `v1.14.1` (PHP 8.6 embutido) e validado por checksum; o instalador aceita PHP 8.4 ou superior (série 8.x)
 
 ## Instalação
 

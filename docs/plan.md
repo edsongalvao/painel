@@ -3,7 +3,7 @@
 **Versão:** 1.0
 **Data:** 2026-12-03
 **Base funcional:** docs/prd.md
-**Revisão de arquitetura:** Esta versão substitui a execução clássica do PRD pelo FrankenPHP PHP 8.4 em Worker mode.
+**Revisão de arquitetura:** Esta versão substitui a execução clássica do PRD pelo FrankenPHP PHP 8.4 ou superior (série 8.x) em Worker mode.
 
 ---
 
@@ -12,7 +12,7 @@
 Entregar um painel administrativo single-node, leve e dark-first para Ubuntu 22.04/24.04 LTS e Debian 12, utilizando:
 
 - **Frontend:** Alpine.js, HTMX, Tailwind CSS e DaisyUI
-- **Backend:** FrankenPHP com PHP 8.4 Worker mode
+- **Backend:** FrankenPHP com PHP 8.4 ou superior (série 8.x) em Worker mode
 - **Tempo real:** SSE para logs e métricas; WebSocket isolado para o TTY
 - **Banco:** SQLite em WAL mode
 - **Distribuição:** binário único FrankenPHP e assets compilados
@@ -27,7 +27,7 @@ O plano agrupa entregáveis em fases macro; o checklist operacional em [todo.md]
 
 | Tema | Decisão |
 | :--- | :--- |
-| Runtime do painel | FrankenPHP PHP 8.4 em Worker mode |
+| Runtime do painel | FrankenPHP PHP 8.4 ou superior (série 8.x) em Worker mode |
 | Serviço HTTP | Caddy integrado ao FrankenPHP |
 | Processo | `panel-user`, sem `root`, gerenciado por `systemd` |
 | Persistência | SQLite em WAL mode e diretórios restritos |
@@ -47,7 +47,7 @@ O painel não pode substituir um Caddy, Nginx ou proxy já instalado. Mudanças 
 
 ### Fase 1 — Base distribuível e runtime
 
-**Objetivo:** produzir uma instalação idempotente que inicia o painel pelo binário FrankenPHP/PHP 8.4.
+**Objetivo:** produzir uma instalação idempotente que inicia o painel pelo binário FrankenPHP/PHP 8.4 ou superior (série 8.x).
 
 **Entregáveis**
 
@@ -65,13 +65,13 @@ O painel não pode substituir um Caddy, Nginx ou proxy já instalado. Mudanças 
 
 - Definição dos caminhos oficiais de instalação
 - Definição da política de release e checksum
-- Disponibilidade de PHP 8.4 e extensões exigidas pelo FrankenPHP
+- Disponibilidade de PHP 8.4 ou superior (série 8.x) e extensões exigidas pelo FrankenPHP
 
 **Critério de saída**
 
 - A instalação completa em Ubuntu 22.04/24.04 e Debian 12
 - A execução não depende de PHP-FPM
-- PHP 8.4 e extensões obrigatórias são validados antes da ativação
+- PHP 8.4 ou superior (série 8.x) e extensões obrigatórias são validados antes da ativação
 - A unidade inicia pelo FrankenPHP Worker mode
 - Reexecutar o instalador não duplica usuário, unidade ou arquivos
 
@@ -297,7 +297,7 @@ FrankenPHP pode ser instalado pelo mecanismo oficial fornecido pelo produto:
 curl -fsSL https://frankenphp.dev/install.sh | sh
 ```
 
-O release do painel deve fixar uma versão FrankenPHP compatível com PHP 8.4 e validar integridade antes de registrar a unidade.
+O release do painel deve fixar uma versão FrankenPHP compatível com PHP 8.4 ou superior (série 8.x) e validar integridade antes de registrar a unidade.
 
 ---
 
@@ -353,7 +353,7 @@ tests/
 ## 8. Critérios gerais de conclusão
 
 1. Instalação direta em uma linha funciona em distribuições suportadas.
-2. O painel opera em FrankenPHP PHP 8.4 Worker mode pelo `systemd`.
+2. O painel opera em FrankenPHP PHP 8.4 ou superior (série 8.x) em Worker mode pelo `systemd`.
 3. Sessão, CSRF, RBAC e auditoria são persistentes e testados.
 4. Dashboard usa SSE e console usa WebSocket isolado.
 5. Deploy, banco, proxy, firewall e manutenção têm confirmação e auditoria.

@@ -2,7 +2,7 @@
 
 ## Validação local
 
-Com PHP 8.4 e Composer instalados:
+Com PHP 8.4 ou superior (série 8.x) e Composer instalados:
 
 ```bash
 bash bin/verify-release.sh
@@ -10,13 +10,13 @@ bash bin/verify-release.sh
 
 O verificador cobre a sintaxe PHP e Shell, valida o manifesto Composer, audita dependências e executa os verificadores das Fases 2–11. Se encontrar `visudo` e a configuração instalada, também executa `visudo -cf`.
 
-Para uma verificação de desenvolvimento em outra versão de PHP:
+Por padrão, o verificador exige PHP 8.4 exato, a versão mínima suportada. Para uma verificação de desenvolvimento em outra versão da série 8.x:
 
 ```bash
 PANEL_RELEASE_ALLOW_NON_84_PHP=1 bash bin/verify-release.sh
 ```
 
-Essa opção não substitui a validação final com PHP 8.4. Ubuntu 22.04/24.04, Debian 12, Caddy/FrankenPHP, `visudo`, instalação real, idempotência e testes de memória precisam ser verificados em hosts Linux compatíveis; a validação local não os simula.
+Essa opção permite validar o código em PHP 8.5/8.6, mas não substitui a validação final em PHP 8.4 (versão mínima). Ubuntu 22.04/24.04, Debian 12, Caddy/FrankenPHP, `visudo`, instalação real, idempotência e testes de memória precisam ser verificados em hosts Linux compatíveis; a validação local não os simula.
 
 ## Preparar artefato
 
@@ -45,7 +45,7 @@ curl -fsSL "https://raw.githubusercontent.com/avantiphp/vpsadmin/${PANEL_REF}/de
   sudo -E env PANEL_REF="$PANEL_REF" bash
 ```
 
-Para uma tag `vX.Y.Z`, o instalador baixa o artefato `vpsadmin-vX.Y.Z.tar.gz` e `SHA256SUMS` do release e valida o SHA-256 antes de extrair. Referências que não são tags estáveis continuam usando o arquivo de origem do GitHub e não têm essa garantia de checksum.
+Para uma tag `vX.Y.Z`, o instalador baixa o artefato `vpsadmin-vX.Y.Z.tar.gz` e `SHA256SUMS` do release e valida o SHA-256 antes de extrair. Referências que não são tags estáveis continuam usando o arquivo de origem do GitHub e não têm essa garantia de checksum. O FrankenPHP fixado deve fornecer PHP 8.4 ou superior (série 8.x); a versão padrão `v1.14.1` embute PHP 8.6.
 
 Antes de atualizar, faça backup de `$PANEL_DIR/data/` e de `/etc/vps-panel/` em local restrito e confirme que o backup pode ser lido. O primeiro diretório contém o estado persistente; o segundo contém a configuração local e a chave de criptografia. Execute a atualização com a versão desejada e confirme o estado de `vps-panel.service`, `vps-panel-console.service`, `/health` e os verificadores de fase.
 

@@ -2,14 +2,14 @@
 
 **Versão:** 1.0
 **Data:** 2026-12-03
-**Arquitetura:** FrankenPHP PHP 8.4 Worker mode, SQLite WAL, SSE, WebSocket, binário único
+**Arquitetura:** FrankenPHP PHP 8.4 ou superior (série 8.x) em Worker mode, SQLite WAL, SSE, WebSocket, binário único
 
 ---
 
 ## Fase 1 — Estrutura e runtime
 
 - [x] Criar estrutura de diretórios do projeto
-- [x] Configurar PHP 8.4 com `declare(strict_types=1);`
+- [x] Configurar PHP 8.4 ou superior (série 8.x) com `declare(strict_types=1);`
 - [x] Configurar PSR-4 no namespace `Panel`
 - [x] Criar front controller compatível com Worker mode
 - [x] Isolar estado por requisição no worker
@@ -22,7 +22,7 @@
 - [ ] Validar Ubuntu 22.04
 - [ ] Validar Ubuntu 24.04
 - [ ] Validar Debian 12
-- [ ] Validar PHP 8.4 e extensões obrigatórias
+- [ ] Validar PHP 8.4 ou superior (série 8.x) e extensões obrigatórias
 - [ ] Validar Docker e Docker Compose Plugin
 - [x] Fixar versão do FrankenPHP no release
 - [x] Validar checksum do runtime
@@ -274,4 +274,4 @@
 - [ ] Ensaiar atualização e rollback em VPS Linux
 - [ ] Confirmar instalação sem PHP-FPM
 
-O verificador local `bin/verify-release.sh` passou em Windows com PHP 8.5 usando `PANEL_RELEASE_ALLOW_NON_84_PHP=1`; isso não substitui a validação de release em PHP 8.4/Linux. A geração do artefato foi exercitada em um repositório Git temporário, sem publicar release. Permanecem pendentes os testes de plataforma e integração listados acima.
+O verificador local `bin/verify-release.sh` passou em Windows com PHP 8.5 usando `PANEL_RELEASE_ALLOW_NON_84_PHP=1`; isso não substitui a validação de release em PHP 8.4 (versão mínima)/Linux. A geração do artefato foi exercitada em um repositório Git temporário, sem publicar release. Permanecem pendentes os testes de plataforma e integração listados acima.
