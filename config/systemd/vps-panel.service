@@ -12,7 +12,7 @@ ExecStart=/usr/local/bin/vps-panel-frankenphp run --config /etc/vps-panel/Caddyf
 Restart=on-failure
 RestartSec=5
 PrivateTmp=true
-ReadWritePaths=/opt/vps-panel/data /var/run/docker.sock
+ReadWritePaths=/opt/vps-panel/data -/var/run/docker.sock
 
 [Install]
 WantedBy=multi-user.target
