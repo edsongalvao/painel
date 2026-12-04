@@ -1,0 +1,17 @@
+{
+  "name": "tinypanel-build",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dependências de build do TinyPanel. A VPS recebe os assets já compilados e nunca executa Node.js.",
+  "license": "MIT",
+  "scripts": {
+    "build": "bash ../bin/build-assets.sh"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "alpinejs": "^3.17.6",
+    "daisyui": "^5.8.3",
+    "htmx.org": "^2.0.11",
+    "tailwindcss": "^4.3.5"
+  }
+}

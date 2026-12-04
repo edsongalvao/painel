@@ -361,11 +361,22 @@ O release do painel deve fixar uma versão FrankenPHP compatível com PHP `^8.6`
 ## 6. Estrutura alvo
 
 ```text
+build/
+  app.js
+  input.css
 deploy/
   install.sh
   runtime.lock
 public/
   assets/
+    alpine.min.js
+    app.css
+    app.js
+    favicon.svg
+    fonts/
+      inter-latin.woff2
+      jetbrains-mono-latin.woff2
+    htmx.min.js
   index.php
 src/
   Auth/
@@ -404,11 +415,12 @@ docs/
 tests/
   smoke.php
   phase2.php
+  phase3.php
 ```
 
 O módulo `src/Exposure/` concentra a lógica de exposição: detecção de IP público, perfis de exposição, verificação de DNS, ciclo de vida de domínios e geração do site block no arquivo Caddy gerenciado.
 
-O módulo `src/Http/` traz o núcleo de transporte (Request, Response, Router e View). O `src/System/Application.php` monta o contêiner por processo, resolve a sessão do cookie e aplica o filtro de permissão e CSRF antes de cada handler.
+O módulo `src/Http/` traz o núcleo de transporte (Request, Response, Router e View). O `src/Http/Pages.php` reúne os componentes reutilizáveis da interface — toolbar, tabela, estado vazio, painel de detalhe, faixa informativa e zona de perigo — e o `src/System/Navigation.php` mantém a lista única de itens que alimenta a sidebar, o breadcrumb e o título de cada página. O `src/System/Application.php` monta o contêiner por processo, resolve a sessão do cookie e aplica o filtro de permissão e CSRF antes de cada handler.
 
 ---
 

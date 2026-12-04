@@ -325,10 +325,10 @@ $assert('operator não tem exposure.manage', !$gate->allows(GateService::ROLE_OP
 $assert('operator tem maintenance.run', $gate->allows(GateService::ROLE_OPERATOR, GateService::PERMISSION_MAINTENANCE_RUN));
 $assert('admin tem todas as permissões', $gate->allows(GateService::ROLE_ADMIN, GateService::PERMISSION_EXPOSURE_MANAGE));
 
-$operatorForbidden = $operatorClient->get('/admin/users', ['x-forwarded-for' => '198.51.100.20']);
+$operatorForbidden = $operatorClient->get('/api/users', ['x-forwarded-for' => '198.51.100.20']);
 $assert('operator recebe 403 em rota de admin', $operatorForbidden->status() === 403, 'status ' . $operatorForbidden->status());
 
-$adminUsers = $client->get('/admin/users');
+$adminUsers = $client->get('/api/users');
 $assert('admin acessa rota de admin', $adminUsers->status() === 200, 'status ' . $adminUsers->status());
 $assert(
     'rota de admin não expõe hash de senha',

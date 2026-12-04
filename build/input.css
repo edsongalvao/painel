@@ -1,0 +1,426 @@
+/*
+ * Fonte de build do TinyPanel.
+ *
+ * Este arquivo é compilado em public/assets/app.css durante o processo de
+ * release. A VPS nunca executa Node.js: recebe o artefato já compilado.
+ *
+ * Tokens: docs/ui-reference.md
+ */
+
+@import "tailwindcss";
+
+@plugin "daisyui" {
+	themes: false;
+	logs: false;
+}
+
+/* Tema escuro — padrão do painel. */
+@plugin "daisyui/theme" {
+	name: "tinypanel";
+	default: true;
+	prefersdark: true;
+	color-scheme: dark;
+
+	--color-base-100: #111620;
+	--color-base-200: #0a0d12;
+	--color-base-300: #171e2c;
+	--color-base-content: #f1f5f9;
+	--color-primary: #3b82f6;
+	--color-primary-content: #0a0d12;
+	--color-secondary: #64748b;
+	--color-secondary-content: #f1f5f9;
+	--color-accent: #38bdf8;
+	--color-accent-content: #0a0d12;
+	--color-neutral: #171e2c;
+	--color-neutral-content: #f1f5f9;
+	--color-info: #38bdf8;
+	--color-info-content: #0a0d12;
+	--color-success: #34d399;
+	--color-success-content: #0a0d12;
+	--color-warning: #fbbf24;
+	--color-warning-content: #0a0d12;
+	--color-error: #f87171;
+	--color-error-content: #0a0d12;
+
+	--radius-selector: 0.5rem;
+	--radius-field: 0.5rem;
+	--radius-box: 0.75rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.25rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
+
+/* Tema claro — alternativa. */
+@plugin "daisyui/theme" {
+	name: "tinypanel-light";
+	color-scheme: light;
+
+	--color-base-100: #ffffff;
+	--color-base-200: #f8fafc;
+	--color-base-300: #f1f5f9;
+	--color-base-content: #0f172a;
+	--color-primary: #2563eb;
+	--color-primary-content: #ffffff;
+	--color-secondary: #64748b;
+	--color-secondary-content: #ffffff;
+	--color-accent: #0ea5e9;
+	--color-accent-content: #ffffff;
+	--color-neutral: #1e293b;
+	--color-neutral-content: #f8fafc;
+	--color-info: #0ea5e9;
+	--color-info-content: #ffffff;
+	--color-success: #22c55e;
+	--color-success-content: #0a0d12;
+	--color-warning: #f59e0b;
+	--color-warning-content: #0a0d12;
+	--color-error: #ef4444;
+	--color-error-content: #ffffff;
+
+	--radius-selector: 0.5rem;
+	--radius-field: 0.5rem;
+	--radius-box: 0.75rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.25rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
+
+@theme {
+	--font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+	--font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+
+	--color-surface: #f8fafc;
+	--color-surface-dark: #0a0d12;
+	--color-card: #ffffff;
+	--color-card-dark: #111620;
+	--color-elevated-dark: #171e2c;
+	--color-line-light: #e2e8f0;
+	--color-line-dark: #1f293a;
+	--color-brand-500: #3b82f6;
+	--color-brand-600: #2563eb;
+	--color-muted: #94a3b8;
+
+	--radius-card: 0.75rem;
+	--radius-control: 0.5rem;
+
+	--transition-ui: 180ms ease;
+}
+
+/* O Tailwind precisa varrer os templates do painel. */
+@source "../src/**/*.php";
+@source "../public/assets/app.js";
+
+/* Fontes servidas localmente — nenhuma dependência de CDN. */
+@font-face {
+	font-family: "Inter";
+	font-style: normal;
+	font-weight: 400 700;
+	font-display: swap;
+	src: url("./fonts/inter-latin.woff2") format("woff2");
+}
+
+@font-face {
+	font-family: "JetBrains Mono";
+	font-style: normal;
+	font-weight: 400 700;
+	font-display: swap;
+	src: url("./fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+
+/* ------------------------------------------------------------------ */
+/* Camada de componentes do TinyPanel                                   */
+/* ------------------------------------------------------------------ */
+
+@layer components {
+	.tp-shell {
+		@apply flex min-h-screen flex-col lg:flex-row;
+	}
+
+	.tp-sidebar {
+		@apply fixed inset-y-0 left-0 z-40 flex w-72 flex-col justify-between overflow-y-auto border-r border-base-300 bg-base-100 transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen;
+	}
+
+	.tp-backdrop {
+		@apply fixed inset-0 z-30 bg-slate-950/60 backdrop-blur-xs;
+	}
+
+	.tp-nav-group {
+		@apply space-y-1 text-sm;
+	}
+
+	.tp-nav-group-title {
+		@apply flex w-full items-center justify-between gap-2 px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-base-content/40 transition-colors duration-[180ms] hover:text-base-content/70;
+	}
+
+	.tp-nav-chevron {
+		@apply size-3.5 shrink-0 transition-transform duration-[180ms];
+	}
+
+	.tp-nav-group.is-collapsed .tp-nav-chevron {
+		transform: rotate(-90deg);
+	}
+
+	.tp-nav-link {
+		@apply flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-base-content/80 transition-colors duration-[180ms] hover:bg-base-300/60 hover:text-base-content;
+	}
+
+	.tp-nav-link.is-active {
+		@apply bg-base-300 font-semibold text-base-content;
+	}
+
+	.tp-nav-link.is-disabled {
+		@apply cursor-not-allowed text-base-content/40 hover:bg-transparent;
+	}
+
+	.tp-nav-icon {
+		@apply size-[18px] shrink-0 opacity-80;
+	}
+
+	.tp-nav-badge {
+		@apply ml-auto rounded-md border border-base-300 bg-base-200 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-base-content/60;
+	}
+
+	.tp-brand {
+		@apply flex items-center gap-3;
+	}
+
+	.tp-brand-mark {
+		@apply flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 font-bold text-white shadow-sm;
+	}
+
+	.tp-plan-badge {
+		@apply rounded-md border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400;
+	}
+
+	.tp-context {
+		@apply truncate text-[11px] text-base-content/50;
+	}
+
+	.tp-status-pill {
+		@apply flex items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400;
+	}
+
+	.tp-status-dot {
+		@apply size-2 rounded-full bg-emerald-500;
+	}
+
+	.tp-topbar {
+		@apply sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-base-300 bg-base-100/90 px-4 backdrop-blur;
+	}
+
+	.tp-breadcrumb {
+		@apply flex min-w-0 items-center gap-2 text-sm text-base-content/70;
+	}
+
+	.tp-content {
+		@apply w-full max-w-[1264px] flex-1 px-4 py-6 lg:px-8;
+	}
+
+	.tp-card {
+		@apply rounded-xl border border-base-300 bg-base-100;
+	}
+
+	.tp-card-header {
+		@apply flex flex-wrap items-start justify-between gap-3 border-b border-base-300 px-5 py-4;
+	}
+
+	.tp-card-title {
+		@apply text-[15px] font-semibold tracking-tight;
+	}
+
+	.tp-card-subtitle {
+		@apply mt-1 text-[13px] text-base-content/60;
+	}
+
+	.tp-card-body {
+		@apply px-5 py-4;
+	}
+
+	.tp-toolbar {
+		@apply flex flex-wrap items-center justify-between gap-3;
+	}
+
+	.tp-search {
+		@apply input w-full max-w-sm;
+	}
+
+	.tp-chip {
+		@apply inline-flex items-center gap-1.5 rounded-lg border border-base-300 px-3 py-1.5 text-[13px] transition-colors duration-[180ms];
+	}
+
+	.tp-chip.is-selected {
+		@apply border-base-content/25 bg-base-300 font-medium;
+	}
+
+	.tp-badge-count {
+		@apply rounded-md bg-base-300 px-1.5 py-0.5 text-[11px] font-medium text-base-content/60;
+	}
+
+	.tp-pill {
+		@apply inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium;
+	}
+
+	.tp-pill-success {
+		@apply border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400;
+	}
+
+	.tp-pill-muted {
+		@apply border-base-300 bg-base-300/60 text-base-content/60;
+	}
+
+	.tp-pill-info {
+		@apply border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400;
+	}
+
+	.tp-pill-warning {
+		@apply border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400;
+	}
+
+	.tp-pill-danger {
+		@apply border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400;
+	}
+
+	.tp-table {
+		@apply table table-sm;
+	}
+
+	.tp-table :where(th) {
+		@apply text-[11px] font-medium uppercase tracking-wider text-base-content/50;
+	}
+
+	.tp-table :where(td) {
+		@apply text-[13px];
+	}
+
+	.tp-icon-button {
+		@apply btn btn-ghost btn-xs size-8 p-0 text-base-content/60 hover:text-base-content;
+	}
+
+	.tp-empty {
+		@apply flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-base-300 px-6 py-14 text-center;
+	}
+
+	.tp-empty-icon {
+		@apply flex size-14 items-center justify-center rounded-2xl bg-base-300 text-base-content/50;
+	}
+
+	.tp-detail {
+		@apply divide-y divide-base-300;
+	}
+
+	.tp-detail-row {
+		@apply flex items-center justify-between gap-4 py-2.5 text-[13px];
+	}
+
+	.tp-detail-label {
+		@apply text-base-content/60;
+	}
+
+	.tp-alert {
+		@apply flex items-start gap-3 rounded-lg border border-base-300 bg-base-300/40 px-4 py-3 text-[13px];
+	}
+
+	.tp-alert-danger {
+		@apply border-red-500/40 bg-red-500/5 text-red-600 dark:text-red-400;
+	}
+
+	.tp-danger-zone {
+		@apply rounded-xl border border-red-500/40;
+	}
+
+	.tp-resource-header {
+		@apply flex flex-wrap items-center gap-4;
+	}
+
+	.tp-avatar {
+		@apply flex size-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-sm font-bold text-white;
+	}
+
+	.tp-metric {
+		@apply flex items-center gap-3;
+	}
+
+	.tp-metric-value {
+		@apply text-lg font-semibold tracking-tight;
+	}
+
+	.tp-progress {
+		@apply progress h-1 w-full;
+	}
+
+	.tp-drawer-panel {
+		@apply fixed inset-y-0 right-0 z-50 w-full max-w-md overflow-y-auto border-l border-base-300 bg-base-100 shadow-xl;
+	}
+
+	.tp-sticky-actions {
+		@apply sticky bottom-0 flex items-center justify-end gap-2 border-t border-base-300 bg-base-100/95 px-5 py-3 backdrop-blur;
+	}
+
+	.tp-code {
+		@apply font-mono text-[12px];
+	}
+
+	.tp-scroll {
+		scrollbar-width: thin;
+		scrollbar-color: rgb(148 163 184 / 0.35) transparent;
+	}
+}
+
+@layer utilities {
+	.tp-transition {
+		transition-property: background-color, border-color, color;
+		transition-duration: 180ms;
+		transition-timing-function: ease;
+	}
+}
+
+/*
+ * Regras fora de qualquer camada: em CSS, estilos sem camada vencem os
+ * utilitários do Tailwind. É o que permite ao Alpine.js abrir e fechar a
+ * sidebar no mobile sem disputar com `lg:translate-x-0`.
+ */
+
+/* O Alpine remove o atributo ao inicializar; antes disso o elemento fica oculto. */
+[x-cloak] {
+	display: none !important;
+}
+
+/* Indicador de carregamento do HTMX: aparece enquanto o parcial é buscado. */
+.htmx-indicator {
+	opacity: 0;
+	transition: opacity 150ms ease;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+	opacity: 1;
+}
+
+.tp-sidebar {
+	transform: translateX(-100%);
+}
+
+.tp-sidebar.is-open {
+	transform: translateX(0);
+}
+
+.tp-backdrop {
+	display: none;
+}
+
+.tp-backdrop.is-open {
+	display: block;
+}
+
+@media (min-width: 64rem) {
+	.tp-sidebar {
+		transform: translateX(0);
+	}
+
+	.tp-backdrop {
+		display: none;
+	}
+}

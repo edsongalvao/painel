@@ -183,22 +183,24 @@ O badge de plano some e vira um badge de **versão do painel** e de **perfil do 
 
 ## 7. Checklist de implementação
 
-- [ ] Tokens de cor, tipografia, raio e movimento em um único arquivo de tema
-- [ ] Sidebar com marca, contexto do host, pill de status, grupos colapsáveis e card de usuário
-- [ ] Topbar com breadcrumb e ação de suporte
+- [x] Tokens de cor, tipografia, raio e movimento em um único arquivo de tema
+- [x] Sidebar com marca, contexto do host, pill de status, grupos colapsáveis e card de usuário
+- [x] Topbar com breadcrumb e ação de suporte
 - [ ] Modo drill-down por recurso com seletor e abas
-- [ ] Toolbar de lista com busca, filtros, refresh e ação primária
-- [ ] Estado vazio padronizado com ícone, título, descrição e benefícios
+- [x] Toolbar de lista com busca, filtros, refresh e ação primária
+- [x] Estado vazio padronizado com ícone, título, descrição e benefícios
 - [ ] Tabela com ordenação, ações por linha e paginação
 - [ ] Formulário em dois campos por linha, campo somente leitura com cópia e switch booleano
 - [ ] Chips de seleção com contador, pills de status e badge de contagem
-- [ ] Painel de detalhe com pares rótulo/valor e valores copiáveis
-- [ ] Faixa informativa e card de zona de perigo
+- [x] Painel de detalhe com pares rótulo/valor e valores copiáveis
+- [x] Faixa informativa e card de zona de perigo
 - [ ] Cabeçalho de recurso com avatar, status, ações e metadados
 - [ ] Tela de logs com filtros por nível e linhas coloridas por nível
 - [ ] Grade de gráficos com linha de limite e badge de percentual
 - [ ] Console com indicador de conexão, ações e área mono
 - [ ] Tela de variáveis com contador, máscara/revelação, cópia e colagem de `.env`
 - [ ] Barra de ações fixa nas telas de configuração
-- [ ] Tema claro/escuro completo, com o escuro como padrão
-- [ ] Layout responsivo com sidebar recolhida no mobile
+- [x] Tema claro/escuro completo, com o escuro como padrão
+- [x] Layout responsivo com sidebar recolhida no mobile
+
+Os itens marcados foram implementados na Fase 3 do plano. O que ficou aberto depende de telas que ainda não existem: drill-down, cabeçalho de recurso, logs, gráficos, console, variáveis e barra de ações fixas entram junto das telas correspondentes; ordenação e paginação dependem de volume de dados; e formulário, contador de chips e badge de contagem dependem das telas de configuração.

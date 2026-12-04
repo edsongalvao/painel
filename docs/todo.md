@@ -99,38 +99,44 @@ A camada de banco e as nove tabelas foram criadas na migração 1 (Fase 2). A re
 
 ## Fase 4 — Interface
 
-- [ ] Criar shell inspirado em Runway
-- [ ] Implementar tokens de cor, tipografia, raio e movimento conforme `docs/ui-reference.md`
-- [ ] Implementar sidebar com marca, contexto do host, pill de status e grupos colapsáveis
-- [ ] Implementar card de usuário no rodapé da sidebar
-- [ ] Implementar topbar com breadcrumb e ação de suporte
+- [x] Criar shell inspirado em Runway
+- [x] Implementar tokens de cor, tipografia, raio e movimento conforme `docs/ui-reference.md`
+- [x] Implementar sidebar com marca, contexto do host, pill de status e grupos colapsáveis
+- [x] Implementar card de usuário no rodapé da sidebar
+- [x] Implementar topbar com breadcrumb e ação de suporte
 - [ ] Implementar padrão de drill-down por recurso (seletor + abas)
-- [ ] Implementar layout responsivo
-- [ ] Implementar alternância claro/escuro
-- [ ] Compilar Tailwind CSS no release
-- [ ] Integrar DaisyUI no release
-- [ ] Integrar Alpine.js
-- [ ] Integrar HTMX
-- [ ] Criar navegação desktop
-- [ ] Criar navegação mobile
-- [ ] Criar cards de status
+- [x] Implementar layout responsivo
+- [x] Implementar alternância claro/escuro
+- [x] Compilar Tailwind CSS no release
+- [x] Integrar DaisyUI no release
+- [x] Integrar Alpine.js
+- [x] Integrar HTMX
+- [x] Criar navegação desktop
+- [x] Criar navegação mobile
+- [x] Criar cards de status
 - [ ] Criar drawer de inspeção
 - [ ] Criar modal de deploy
-- [ ] Criar estados de loading
+- [x] Criar estados de loading
 - [ ] Criar estados de sucesso
-- [ ] Criar estados de erro
-- [ ] Criar estados vazios
-- [ ] Criar toolbar de lista com busca, filtros, refresh e ação primária
+- [x] Criar estados de erro
+- [x] Criar estados vazios
+- [x] Criar toolbar de lista com busca, filtros, refresh e ação primária
 - [ ] Criar tabela com ordenação, ações por linha e paginação
 - [ ] Criar formulário de dois campos por linha com campo somente leitura copiável
 - [ ] Criar chips de seleção com contador, pills de status e badge de contagem
-- [ ] Criar painel de detalhe com pares rótulo/valor e valores copiáveis
-- [ ] Criar faixa informativa e card de zona de perigo
+- [x] Criar painel de detalhe com pares rótulo/valor e valores copiáveis
+- [x] Criar faixa informativa e card de zona de perigo
 - [ ] Criar cabeçalho de recurso com avatar, status, ações e metadados
-- [ ] Criar seção `Domínios` com o bloco do domínio do painel, subdomínios e domínios personalizados
-- [ ] Criar estado vazio de "Nenhum domínio personalizado"
-- [ ] Garantir funcionamento sem Node.js no host
-- [ ] Garantir assets sem CDN obrigatória
+- [x] Criar seção `Domínios` com o bloco do domínio do painel, subdomínios e domínios personalizados
+- [x] Criar estado vazio de "Nenhum domínio personalizado"
+- [x] Garantir funcionamento sem Node.js no host
+- [x] Garantir assets sem CDN obrigatória
+
+O shell, os tokens e os componentes reutilizáveis foram entregues na Fase 3 do plano. `src/Http/View.php` monta o shell completo (sidebar com marca, contexto, pill de status, grupos colapsáveis e card de usuário; topbar com breadcrumb, tema, suporte e saída) e `src/Http/Pages.php` reúne os componentes — toolbar, tabela, estado vazio, painel de detalhe, faixa informativa e zona de perigo. `src/System/Navigation.php` é a fonte única da navegação, filtrada pela permissão do papel; itens de fases futuras aparecem desabilitados com o selo "EM BREVE".
+
+Os assets são compilados na máquina de release por `bin/build-assets.sh` e versionados em `public/assets/`: Tailwind 4 + DaisyUI 5 com os temas `tinypanel` e `tinypanel-light`, Alpine.js, HTMX, Inter e JetBrains Mono servidos localmente. Nenhuma página referencia CDN.
+
+O que ficou pendente depende de telas que ainda não existem: o drill-down por recurso, o drawer de inspeção e o cabeçalho de recurso entram junto da primeira tela de recurso real; o modal de deploy depende da Fase 6 do plano; ordenação, ações por linha e paginação dependem de volume de dados; formulário, chips com contador e badge de contagem dependem das telas de configuração; e o estado de sucesso depende de haver uma ação real para confirmar.
 
 ## Fase 5 — Telemetria em tempo real
 
