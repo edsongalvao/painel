@@ -23,11 +23,14 @@ final class ServiceStatus
 
     /**
      * @param array<string, string> $paths Sobrescritas de caminho, usadas nos testes
+     * @param bool $workerMode O painel está no modo Worker do FrankenPHP
+     * @param bool|null $frankenphp Força (ou nega) o runtime FrankenPHP; null detecta
      */
     public function __construct(
         private readonly string $configDir,
         private readonly array $paths = [],
         private readonly bool $workerMode = false,
+        private readonly ?bool $frankenphp = null,
     ) {
     }
 
@@ -49,25 +52,25 @@ final class ServiceStatus
      */
     public function panel(): array
     {
-        $sapi = PHP_SAPI;
-        $frankenphp = $this->frankenphpVersion();
-
-        if ($frankenphp !== null) {
-            $mode = $this->workerMode ? 'Worker mode' : 'modo clássico';
-
+        if (!$this->runningOnFrankenphp()) {
             return [
                 'name' => 'panel',
                 'label' => 'Painel (FrankenPHP)',
-                'status' => self::STATUS_OK,
-                'detail' => 'FrankenPHP ' . $frankenphp . ' · ' . $mode . ' · PHP ' . PHP_VERSION,
+                'status' => self::STATUS_WARN,
+                'detail' => 'SAPI "' . PHP_SAPI . '" — o runtime esperado é o FrankenPHP.',
             ];
         }
+
+        $version = $this->frankenphpVersion();
+        $mode = $this->workerMode ? 'modo Worker' : 'modo clássico';
 
         return [
             'name' => 'panel',
             'label' => 'Painel (FrankenPHP)',
-            'status' => self::STATUS_WARN,
-            'detail' => 'SAPI "' . $sapi . '" — o runtime esperado é o FrankenPHP.',
+            'status' => self::STATUS_OK,
+            'detail' => 'FrankenPHP'
+                . ($version !== null ? ' ' . $version : '')
+                . ' · ' . $mode . ' · PHP ' . PHP_VERSION,
         ];
     }
 
@@ -106,14 +109,42 @@ final class ServiceStatus
     }
 
     /**
+     * Estado do proxy reverso que atende o painel.
+     *
+     * O FrankenPHP embute o Caddy: quando o painel é servido por ele, o proxy
+     * já está no ar e um binário separado não é esperado no host — procurar
+     * `/usr/bin/caddy` ali marcaria um proxy perfeitamente operacional como
+     * ausente. Fora do FrankenPHP vale a detecção pelo binário independente.
+     *
      * @return array{name: string, label: string, status: string, detail: string}
      */
     public function proxy(): array
     {
         $caddyfile = $this->path('caddyfile', $this->configDir . '/Caddyfile');
         $binary = $this->path('caddy_bin', '/usr/bin/caddy');
+        $hasFile = file_exists($caddyfile);
+        $hasBinary = file_exists($binary);
 
-        if (file_exists($caddyfile) && file_exists($binary)) {
+        if ($this->runningOnFrankenphp()) {
+            $detail = 'Caddy embutido no FrankenPHP atendendo o painel';
+
+            if ($hasFile) {
+                $detail .= ' · configuração gerenciada presente';
+            }
+
+            if ($hasBinary) {
+                $detail .= ' · Caddy independente também instalado';
+            }
+
+            return [
+                'name' => 'proxy',
+                'label' => 'Proxy (Caddy)',
+                'status' => $hasFile ? self::STATUS_OK : self::STATUS_WARN,
+                'detail' => $hasFile ? $detail . '.' : $detail . ', mas ainda sem configuração gerenciada.',
+            ];
+        }
+
+        if ($hasFile && $hasBinary) {
             return [
                 'name' => 'proxy',
                 'label' => 'Proxy (Caddy)',
@@ -122,7 +153,7 @@ final class ServiceStatus
             ];
         }
 
-        if (file_exists($caddyfile)) {
+        if ($hasFile) {
             return [
                 'name' => 'proxy',
                 'label' => 'Proxy (Caddy)',
@@ -131,7 +162,7 @@ final class ServiceStatus
             ];
         }
 
-        if (file_exists($binary)) {
+        if ($hasBinary) {
             return [
                 'name' => 'proxy',
                 'label' => 'Proxy (Caddy)',
@@ -173,16 +204,30 @@ final class ServiceStatus
         ];
     }
 
+    /**
+     * O runtime atual é o FrankenPHP?
+     *
+     * Nos dois modos — Worker e clássico — o FrankenPHP serve as requisições
+     * com o Caddy embutido, que é o proxy do painel.
+     */
+    private function runningOnFrankenphp(): bool
+    {
+        if ($this->frankenphp !== null) {
+            return $this->frankenphp;
+        }
+
+        return PHP_SAPI === 'frankenphp' || $this->frankenphpVersion() !== null;
+    }
+
+    /**
+     * Versão do FrankenPHP, quando o runtime a expõe.
+     */
     private function frankenphpVersion(): ?string
     {
         $version = $_SERVER['FRANKENPHP_VERSION'] ?? null;
 
         if (is_string($version) && $version !== '') {
             return $version;
-        }
-
-        if (PHP_SAPI === 'frankenphp') {
-            return 'worker';
         }
 
         return null;

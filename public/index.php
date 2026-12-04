@@ -50,7 +50,7 @@ if (!function_exists('frankenphp_handle_request')) {
     return;
 }
 
-\Panel\System\Application::useWorkerMode();
+// O modo Worker já foi marcado no bootstrap, antes da criação da aplicação.
 
 $maxRequests = (int) ($_SERVER['MAX_REQUESTS'] ?? 0);
 $handled = 0;

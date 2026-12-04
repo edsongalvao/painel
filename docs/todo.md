@@ -189,6 +189,18 @@ O teto de 1 GB é aplicado por cgroup v2 (`MemoryMax=1G` no drop-in do systemd),
 
 ## Fase 6 — Deploy e proxy
 
+A detecção do proxy já está corrigida: o FrankenPHP embute o Caddy, então
+procurar `/usr/bin/caddy` marcava como ausente um proxy que estava no ar. O
+`ServiceStatus` agora reconhece o Caddy embutido e passa a distinguir os três
+casos — proxy embutido com configuração gerenciada (operacional), proxy embutido
+sem configuração (em atenção) e Caddy independente (operacional, com o
+independente registrado no detalhe). Fora do FrankenPHP vale a detecção pelo
+binário separado. A mesma correção levou o modo do runtime para o bootstrap: o
+`ServiceStatus` recebia o modo no construtor, e como a aplicação era criada
+antes da detecção, o painel anunciava "modo clássico" enquanto rodava no modo
+Worker. A detecção passou a acontecer antes da criação da aplicação, e o
+diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
+
 - [ ] Implementar wizard `proxy`
 - [ ] Implementar wizard `compose`
 - [ ] Implementar wizard `static_php`

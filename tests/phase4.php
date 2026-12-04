@@ -384,6 +384,65 @@ foreach ($withBinary->all() as $service) {
 
 $assert('docker com binário e sem socket fica em atenção', ($dockerState['status'] ?? '') === ServiceStatus::STATUS_WARN);
 
+// Proxy embutido: o FrankenPHP traz o Caddy dentro do próprio binário, então
+// um host sem `/usr/bin/caddy` tem o proxy no ar mesmo assim.
+$embedded = new ServiceStatus($serviceFixture, [
+    'caddy_bin' => $serviceFixture . '/caddy-independente',
+    'caddyfile' => $serviceFixture . '/Caddyfile',
+], true, true);
+
+$embeddedProxy = null;
+
+foreach ($embedded->all() as $service) {
+    if ($service['name'] === 'proxy') {
+        $embeddedProxy = $service;
+    }
+}
+
+$assert('proxy embutido sem binário independente é operacional', ($embeddedProxy['status'] ?? '') === ServiceStatus::STATUS_OK);
+$assert('proxy embutido cita o Caddy do FrankenPHP', str_contains((string) ($embeddedProxy['detail'] ?? ''), 'embutido no FrankenPHP'));
+
+$embeddedWithoutFile = new ServiceStatus($serviceFixture, [
+    'caddy_bin' => $serviceFixture . '/caddy-independente',
+    'caddyfile' => $serviceFixture . '/Caddyfile-ausente',
+], true, true);
+$missingFileProxy = null;
+
+foreach ($embeddedWithoutFile->all() as $service) {
+    if ($service['name'] === 'proxy') {
+        $missingFileProxy = $service;
+    }
+}
+
+$assert('proxy embutido sem configuração gerenciada fica em atenção', ($missingFileProxy['status'] ?? '') === ServiceStatus::STATUS_WARN);
+
+$embeddedWithBinary = new ServiceStatus($serviceFixture, [
+    'caddy_bin' => $serviceFixture . '/caddy',
+    'caddyfile' => $serviceFixture . '/Caddyfile',
+], true, true);
+$bothProxy = null;
+
+foreach ($embeddedWithBinary->all() as $service) {
+    if ($service['name'] === 'proxy') {
+        $bothProxy = $service;
+    }
+}
+
+$assert('proxy embutido com Caddy independente continua operacional', ($bothProxy['status'] ?? '') === ServiceStatus::STATUS_OK);
+$assert('proxy embutido registra o Caddy independente', str_contains((string) ($bothProxy['detail'] ?? ''), 'independente'));
+
+// O painel em si: com o FrankenPHP, o detalhe traz o modo correto.
+$panelState = null;
+
+foreach ($embedded->all() as $service) {
+    if ($service['name'] === 'panel') {
+        $panelState = $service;
+    }
+}
+
+$assert('painel no FrankenPHP é operacional', ($panelState['status'] ?? '') === ServiceStatus::STATUS_OK);
+$assert('painel no modo Worker cita o modo', str_contains((string) ($panelState['detail'] ?? ''), 'modo Worker'));
+
 echo "\nStream SSE\n";
 
 // O estado do contador é compartilhado em disco: cada execução usa um
