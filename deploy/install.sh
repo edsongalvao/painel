@@ -7,8 +7,8 @@ readonly PANEL_DIR="${PANEL_DIR:-/opt/vps-panel}"
 readonly PANEL_CONFIG_DIR="/etc/vps-panel"
 readonly PANEL_USER="panel-user"
 readonly FRANKENPHP_VERSION="${FRANKENPHP_VERSION:-v1.14.1}"
-readonly FRANKENPHP_X86_SHA256="${FRANKENPHP_X86_SHA256:-b397b0375ae89679ff1fa5a308f57d212283b355752d15072a78b04e70e11cb3}"
-readonly FRANKENPHP_ARM_SHA256="${FRANKENPHP_ARM_SHA256:-3ff15c7ea881143cbdfe5cf8647abfcbb038cead0dc3829b0e34a07f0245f8a4}"
+readonly FRANKENPHP_X86_SHA256="${FRANKENPHP_X86_SHA256:-}"
+readonly FRANKENPHP_ARM_SHA256="${FRANKENPHP_ARM_SHA256:-}"
 readonly PANEL_PORT="${PANEL_PORT:-8080}"
 
 if [[ ! "$PANEL_PORT" =~ ^[0-9]+$ ]] || (( 10#$PANEL_PORT < 1 || 10#$PANEL_PORT > 65535 )); then
@@ -172,6 +172,24 @@ download_panel() {
     rm -rf "$work_dir"
 }
 
+release_asset_digest() {
+    local asset="$1"
+    local api_url="https://api.github.com/repos/php/frankenphp/releases/tags/${FRANKENPHP_VERSION}"
+    local api_json digest
+    api_json="$(mktemp)"
+    if ! curl -fsSL --retry 3 --retry-delay 2 \
+        -H 'Accept: application/vnd.github+json' \
+        "$api_url" -o "$api_json"; then
+        rm -f "$api_json"
+        return 1
+    fi
+    digest="$(jq -r --arg name "$asset" \
+        '[.assets[] | select(.name == $name) | .digest // empty][0] // empty' \
+        "$api_json" 2>/dev/null || true)"
+    rm -f "$api_json"
+    printf '%s\n' "${digest#sha256:}"
+}
+
 download_frankenphp() {
     local arch asset expected
     arch="$(dpkg --print-architecture)"
@@ -189,6 +207,13 @@ download_frankenphp() {
             ;;
     esac
 
+    if [[ -z "$expected" ]]; then
+        expected="$(release_asset_digest "$asset" || true)"
+    fi
+    if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        die "não foi possível obter o checksum de $asset; defina FRANKENPHP_X86_SHA256 ou FRANKENPHP_ARM_SHA256"
+    fi
+
     local target="/usr/local/bin/vps-panel-frankenphp"
     local temporary
     temporary="$(mktemp)"
@@ -199,7 +224,7 @@ download_frankenphp() {
 
     local actual
     actual="$(sha256sum "$temporary" | awk '{print $1}')"
-    [[ "$actual" == "$expected" ]] || die "checksum inválido do FrankenPHP (esperado $expected, obtido $actual)"
+    [[ "$actual" == "$expected" ]] || die "checksum inválido do FrankenPHP (esperado $expected, obtido $actual); o release pode ter sido substituído, defina FRANKENPHP_X86_SHA256 ou FRANKENPHP_ARM_SHA256"
 
     install -m 0755 -o root -g root "$temporary" "$target"
     rm -f "$temporary"
