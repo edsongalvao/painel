@@ -69,6 +69,9 @@ final class Application
     /** @var array<string, mixed>|null */
     private ?array $session = null;
 
+    /** Vaga de assinante SSE reservada nesta requisição, se houver. */
+    private ?int $streamUserId = null;
+
     private function __construct(
         Config $config,
         Router $router,
@@ -298,6 +301,13 @@ final class Application
     {
         $this->user = null;
         $this->session = null;
+
+        // Se a resposta progressiva não chegou a ser enviada, a vaga do
+        // assinante ficaria reservada para sempre.
+        if ($this->streamUserId !== null) {
+            $this->stream->release($this->streamUserId);
+            $this->streamUserId = null;
+        }
     }
 
     /**
@@ -1088,6 +1098,7 @@ final class Application
         }
 
         $stream = $this->stream;
+        $this->streamUserId = $userId;
 
         return Response::sse(function () use ($stream, $userId): void {
             try {
@@ -1102,6 +1113,7 @@ final class Application
                 }
             } finally {
                 $stream->release($userId);
+                $this->streamUserId = null;
             }
         });
     }

@@ -485,6 +485,16 @@ $assert('stream responde 200', $streamResponse->status() === 200, 'status ' . $s
 $assert('stream usa o tipo text/event-stream', str_contains((string) $streamResponse->header('content-type'), 'text/event-stream'));
 $assert('stream desliga o cache do proxy', str_contains((string) $streamResponse->header('cache-control'), 'no-cache'));
 
+$adminId = (int) $appDatabase->fetchValue('SELECT id FROM users WHERE email = :email', ['email' => 'admin@exemplo.test']);
+$streamer = $application->metricsStream();
+$streamer->acquire($adminId);
+$streamer->acquire($adminId);
+$refused = $client->get('/api/metrics/stream');
+$assert('vaga excedida recusa o stream com 429', $refused->status() === 429, 'status ' . $refused->status());
+$streamer->release($adminId);
+$streamer->release($adminId);
+$assert('vaga liberada depois da recusa', $application->metricsStream()->activeFor($adminId) === 0);
+
 echo "\nPermissões\n";
 
 $operator = new TelemetryTestClient($application);

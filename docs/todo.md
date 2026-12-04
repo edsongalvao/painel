@@ -169,6 +169,22 @@ O polling de métricas saiu: o painel recebe as atualizações por `/api/metrics
 
 Ficam pendentes os dois testes que exigem a VPS real: o consumo em 1 GB e a desconexão/reconexão do SSE ponta a ponta — a unidade do stream e o recuo do cliente já são verificados em `tests/phase4.php`, mas o comportamento sob carga real fica para a fase de hardening.
 
+Os dois testes têm verificadores prontos, que rodam **na VPS** e leem as credenciais do ambiente (nenhum segredo fica no repositório):
+
+```bash
+PANEL_URL=http://127.0.0.1:8080 \
+PANEL_EMAIL=admin@exemplo.com \
+PANEL_PASSWORD='...' \
+php bin/verify-sse.php
+
+PANEL_URL=http://127.0.0.1:8080 \
+PANEL_EMAIL=admin@exemplo.com \
+PANEL_PASSWORD='...' \
+php bin/verify-memory.php --minutes=20 --require-1gb
+```
+
+`bin/verify-sse.php` confere o handshake do stream, o recebimento de eventos, o heartbeat, o fechamento automático da conexão no prazo do servidor, a reconexão entregando eventos de novo e o limite de assinantes por usuário. `bin/verify-memory.php` exercita o painel como um navegador — páginas autenticadas e um stream SSE aberto — enquanto amostra o RSS dos processos do runtime, e falha quando o pico passa do limite ou quando o consumo cresce de forma contínua.
+
 ## Fase 6 — Deploy e proxy
 
 - [ ] Implementar wizard `proxy`

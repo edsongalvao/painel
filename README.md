@@ -98,6 +98,16 @@ php bin/verify-phase1.php    # 40 verificações de estrutura e runtime
 bash -n deploy/install.sh    # sintaxe do instalador
 ```
 
+Verificações que exigem o host em execução (leem as credenciais do ambiente):
+
+```bash
+PANEL_URL=http://127.0.0.1:8080 PANEL_EMAIL=admin@exemplo.com PANEL_PASSWORD='...' \
+  php bin/verify-sse.php
+
+PANEL_URL=http://127.0.0.1:8080 PANEL_EMAIL=admin@exemplo.com PANEL_PASSWORD='...' \
+  php bin/verify-memory.php --minutes=20 --require-1gb
+```
+
 Fora de um host com PHP 8.6, as verificações exigem a variável de escape:
 
 ```bash
