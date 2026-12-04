@@ -1,0 +1,1397 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Discloud VPS & Docker Admin — Edson Galvão</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            surface: {
+              light: '#F8FAFC',
+              cardLight: '#FFFFFF',
+              borderLight: '#E2E8F0',
+              dark: '#0A0D12',
+              cardDark: '#111620',
+              elevatedDark: '#171E2C',
+              borderDark: '#1F293A',
+            },
+            brand: {
+              500: '#3B82F6',
+              600: '#2563EB',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      transition: background-color 180ms ease, border-color 180ms ease, color 150ms ease;
+    }
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .font-mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.55);
+    }
+  </style>
+</head>
+<body class="bg-surface-light text-slate-900 dark:bg-surface-dark dark:text-slate-100 antialiased selection:bg-blue-500/20 selection:text-blue-400">
+  <!-- App Shell -->
+  <div id="app" class="min-h-screen flex flex-col lg:flex-row">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebar-backdrop" onclick="toggleSidebar(false)" class="fixed inset-0 z-30 bg-slate-950/60 backdrop-blur-xs hidden lg:hidden"></div>
+
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-screen w-72 shrink-0 flex flex-col justify-between bg-white dark:bg-surface-cardDark border-r border-slate-200 dark:border-surface-borderDark -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out overflow-y-auto">
+      <div>
+        <!-- Top Brand / Cluster Info -->
+        <div class="p-4 border-b border-slate-200 dark:border-surface-borderDark flex items-center justify-between gap-2">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold shadow-sm shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="font-bold text-sm tracking-tight truncate">DISCLOUD</span>
+                <span class="px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">Diamond</span>
+              </div>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">Cluster SION • 4 vCPU / 4 GB</p>
+            </div>
+          </div>
+          <button onclick="toggleSidebar(false)" class="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Fechar menu">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <!-- Operational Status Pill -->
+        <div class="px-4 pt-3 pb-1">
+          <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium">
+            <span class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              Tudo operacional
+            </span>
+            <span class="font-mono text-[10px] opacity-80">99.98%</span>
+          </div>
+        </div>
+
+        <!-- Navigation Groups -->
+        <nav id="sidebar-nav" class="p-3 space-y-5 text-sm"></nav>
+      </div>
+
+      <!-- Bottom User Card -->
+      <div class="p-3 border-t border-slate-200 dark:border-surface-borderDark bg-slate-50/70 dark:bg-surface-elevatedDark/50">
+        <button onclick="navigateTo('snapshots-billing')" class="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800/80 text-left">
+          <div class="w-9 h-9 rounded-full bg-blue-600 text-white font-semibold flex items-center justify-center text-xs shrink-0">
+            EG
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-xs font-semibold truncate">Edson Galvão</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">egalvao74@gmail.com</p>
+          </div>
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">R$ 68,96</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Top Header -->
+      <header class="sticky top-0 z-20 h-16 bg-white/85 dark:bg-surface-cardDark/85 backdrop-blur-md border-b border-slate-200 dark:border-surface-borderDark px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <button onclick="toggleSidebar(true)" class="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-surface-borderDark hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Abrir menu">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <div id="breadcrumb" class="flex items-center gap-2 text-sm truncate"></div>
+        </div>
+
+        <div class="flex items-center gap-2 sm:gap-3">
+          <!-- Quick Search -->
+          <div class="relative hidden md:block w-60">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z"/>
+            </svg>
+            <input id="global-search" oninput="handleSearch(this.value)" type="text" placeholder="Buscar container, domínio..." class="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl bg-slate-100 dark:bg-surface-elevatedDark border border-transparent focus:border-blue-500 focus:bg-white dark:focus:bg-surface-cardDark outline-none" />
+          </div>
+
+          <!-- Deploy / New Container Button -->
+          <button onclick="openDeployModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white text-xs font-semibold shadow-sm shadow-blue-600/25 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+            <span class="hidden sm:inline">Novo Deploy</span>
+          </button>
+
+          <!-- Theme Toggle Button -->
+          <button id="theme-toggle" onclick="toggleTheme()" class="p-2 rounded-xl border border-slate-200 dark:border-surface-borderDark bg-slate-50 dark:bg-surface-elevatedDark hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-slate-700 dark:text-amber-300 cursor-pointer" title="Alternar entre Tema Claro e Escuro" aria-label="Alternar tema">
+            <!-- Sun Icon (shown in dark mode) -->
+            <svg id="icon-sun" class="w-4 h-4 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+            </svg>
+            <!-- Moon Icon (shown in light mode) -->
+            <svg id="icon-moon" class="w-4 h-4 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Quick View Switcher Bar -->
+      <div class="bg-slate-50/90 dark:bg-surface-cardDark/50 border-b border-slate-200 dark:border-surface-borderDark px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto">
+        <span class="text-[11px] font-medium text-slate-400 uppercase tracking-wider mr-1 shrink-0">Visões:</span>
+        <button data-tab="overview" onclick="navigateTo('overview')" class="quick-tab px-3 py-1 rounded-lg text-xs font-medium shrink-0 cursor-pointer">Visão geral da VPS</button>
+        <button data-tab="docker" onclick="navigateTo('docker')" class="quick-tab px-3 py-1 rounded-lg text-xs font-medium shrink-0 cursor-pointer">Gerenciador Docker / Aplicações</button>
+        <button data-tab="console" onclick="navigateTo('console')" class="quick-tab px-3 py-1 rounded-lg text-xs font-medium shrink-0 cursor-pointer">Logs & Console</button>
+        <button data-tab="snapshots-billing" onclick="navigateTo('snapshots-billing')" class="quick-tab px-3 py-1 rounded-lg text-xs font-medium shrink-0 cursor-pointer">Snapshots & Billing</button>
+      </div>
+
+      <!-- Dynamic Route Container -->
+      <main id="main-content" class="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-6"></main>
+    </div>
+  </div>
+
+  <!-- Container Inspector / Detail Drawer -->
+  <div id="container-drawer" class="fixed inset-0 z-50 hidden">
+    <div onclick="closeDrawer()" class="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"></div>
+    <div class="fixed inset-y-0 right-0 max-w-2xl w-full bg-white dark:bg-surface-cardDark border-l border-slate-200 dark:border-surface-borderDark shadow-2xl flex flex-col z-10">
+      <div id="drawer-content" class="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5"></div>
+    </div>
+  </div>
+
+  <!-- New Deploy Modal -->
+  <div id="deploy-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div onclick="closeDeployModal()" class="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"></div>
+    <div class="relative z-10 w-full max-w-lg rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark shadow-2xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold">Novo Deploy / Container Docker</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Provisionar aplicação no cluster SION (VPS 4 GB RAM • NVMe 50 GB)</p>
+        </div>
+        <button onclick="closeDeployModal()" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form onsubmit="handleNewDeploy(event)" class="space-y-3.5 text-sm">
+        <div>
+          <label class="block text-xs font-medium mb-1">Nome do Container / Serviço</label>
+          <input id="deploy-name" required type="text" placeholder="ex: nanoclaw-worker" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark text-xs outline-none focus:border-blue-500" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium mb-1">Imagem Docker / Runtime</label>
+            <input id="deploy-image" required type="text" value="node:22-alpine" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark text-xs font-mono outline-none focus:border-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Subdomínio / Porta</label>
+            <input id="deploy-domain" type="text" placeholder="nanoclaw.discloud.dev :3000" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark text-xs font-mono outline-none focus:border-blue-500" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium mb-1">Limite de RAM (MB)</label>
+            <select id="deploy-ram" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark text-xs outline-none focus:border-blue-500">
+              <option value="256">256 MB</option>
+              <option value="512" selected>512 MB</option>
+              <option value="1024">1024 MB (1 GB)</option>
+              <option value="2048">2048 MB (2 GB)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Alocação vCPU</label>
+            <select id="deploy-cpu" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark text-xs outline-none focus:border-blue-500">
+              <option value="0.25">0.25 vCPU</option>
+              <option value="0.50" selected>0.50 vCPU</option>
+              <option value="1.00">1.00 vCPU</option>
+              <option value="2.00">2.00 vCPU</option>
+            </select>
+          </div>
+        </div>
+        <div class="pt-2 flex items-center justify-end gap-2">
+          <button type="button" onclick="closeDeployModal()" class="px-4 py-2 rounded-xl border border-slate-200 dark:border-surface-borderDark text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm cursor-pointer">Iniciar Deploy</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <script>
+    // =========================================================================
+    // STATE & MOCK DATA (Based on Discloud VPS prints for Edson Galvão)
+    // =========================================================================
+    const state = {
+      activeTab: 'overview',
+      selectedContainerId: 'nano-app',
+      drawerTab: 'overview',
+      logFilter: 'ALL',
+      logSearch: '',
+      searchQuery: '',
+      statusFilter: 'ALL',
+      hostStats: {
+        cpuPercent: 28.4,
+        ramUsedMb: 1840,
+        ramTotalMb: 4096,
+        diskUsedGb: 18.6,
+        diskTotalGb: 50,
+        uptime: '14d 07h 42m',
+        loadAvg: '0.64, 0.58, 0.51',
+        netRxKbs: 412,
+        netTxKbs: 685,
+      },
+      containers: [
+        {
+          id: 'nano-app',
+          name: 'nano-app',
+          domain: 'nano.discloud.dev',
+          cluster: 'SION',
+          type: 'Site / Dockerfile',
+          image: 'discloud/node-22-alpine:latest',
+          status: 'online',
+          ramUsedMb: 137.5,
+          ramLimitMb: 512,
+          cpuPercent: 14.2,
+          cpuLimit: '0.50 vCPU',
+          port: '3000 -> 80',
+          containerId: 'c8f91b2e4a10',
+          createdAt: '01/12/2026 17:27',
+          deploys7d: 1,
+          failures7d: 0,
+          files: ['/app/compose.yaml', '/app/package.json', '/app/AGENTS.md', '/app/CLAUDE.md', '/app/server/index.ts', '/app/src/App.tsx'],
+          envVars: [
+            { key: 'NODE_ENV', value: 'production', secret: false },
+            { key: 'PORT', value: '3000', secret: false },
+            { key: 'CLUSTER_REGION', value: 'SION-BR-01', secret: false },
+            { key: 'ADMIN_SESSION_SECRET', value: 'sk_live_98f7a6c5d4e3b2a1', secret: true },
+          ],
+          logs: [
+            { ts: '2026-12-03 11:21:04', level: 'INFO', msg: '[AUTH] Login bem-sucedido do usuário admin (session=sess_84a1)' },
+            { ts: '2026-12-03 11:22:19', level: 'INFO', msg: '[SOCKET] Conexão de polling ativa a partir de 10.4.220.1' },
+            { ts: '2026-12-03 11:23:45', level: 'WARN', msg: '[DOCKER] Latência momentânea de I/O em /app/db/sqlite.db (18ms)' },
+            { ts: '2026-12-03 11:24:12', level: 'INFO', msg: '[HTTP] GET /api/health 200 OK - 4.2ms (RAM: 137.5MB / 512MB)' },
+          ],
+        },
+        {
+          id: 'palavra-do-dia',
+          name: 'palavra-do-dia',
+          domain: 'palavra-do-dia.discloud.dev',
+          cluster: 'SION',
+          type: 'App / Node.js',
+          image: 'node:20-slim',
+          status: 'online',
+          ramUsedMb: 94.0,
+          ramLimitMb: 512,
+          cpuPercent: 6.8,
+          cpuLimit: '0.50 vCPU',
+          port: '4000 -> 80',
+          containerId: '91d44e7b2c03',
+          createdAt: '27/11/2026 19:10',
+          deploys7d: 2,
+          failures7d: 0,
+          files: ['/app/index.js', '/app/words-pt.json', '/app/package.json'],
+          envVars: [
+            { key: 'TZ', value: 'America/Sao_Paulo', secret: false },
+            { key: 'DAILY_CRON', value: '0 6 * * *', secret: false },
+            { key: 'API_TOKEN', value: 'pdd_tok_live_449182', secret: true },
+          ],
+          logs: [
+            { ts: '2026-12-03 06:00:01', level: 'INFO', msg: '[CRON] Palavra do dia publicada com sucesso: "PERSEVERANÇA"' },
+            { ts: '2026-12-03 10:15:30', level: 'INFO', msg: '[CACHE] Hit de cache em memória para /api/today (1.1ms)' },
+            { ts: '2026-12-03 11:18:02', level: 'INFO', msg: '[SOCKET] Ping heartbeat recebido de 10.4.220.1' },
+          ],
+        },
+        {
+          id: 'postgres-db',
+          name: 'postgres-db',
+          domain: 'internal:5432',
+          cluster: 'SION',
+          type: 'Database / Volume',
+          image: 'postgres:16-alpine',
+          status: 'online',
+          ramUsedMb: 312.0,
+          ramLimitMb: 1024,
+          cpuPercent: 9.4,
+          cpuLimit: '1.00 vCPU',
+          port: '5432:5432',
+          containerId: '3f7c8a1d9e22',
+          createdAt: '27/11/2026 15:05',
+          deploys7d: 0,
+          failures7d: 0,
+          files: ['/var/lib/postgresql/data/pg_hba.conf', '/var/lib/postgresql/data/postgresql.conf'],
+          envVars: [
+            { key: 'POSTGRES_DB', value: 'discloud_admin', secret: false },
+            { key: 'POSTGRES_USER', value: 'edson_admin', secret: false },
+            { key: 'POSTGRES_PASSWORD', value: 'pg_sec_771290_xv', secret: true },
+          ],
+          logs: [
+            { ts: '2026-12-03 11:00:00', level: 'INFO', msg: '[CHECKPOINT] checkpoint complete: wrote 42 buffers (0.3%); 0 WAL file(s) added' },
+            { ts: '2026-12-03 11:20:11', level: 'INFO', msg: '[CONN] 6 conexões ativas no pool "discloud_admin"' },
+          ],
+        },
+        {
+          id: 'redis-cache',
+          name: 'redis-cache',
+          domain: 'internal:6379',
+          cluster: 'SION',
+          type: 'Cache / In-Memory',
+          image: 'redis:7-alpine',
+          status: 'online',
+          ramUsedMb: 48.5,
+          ramLimitMb: 256,
+          cpuPercent: 2.1,
+          cpuLimit: '0.25 vCPU',
+          port: '6379:6379',
+          containerId: '7a2b5c9e1f44',
+          createdAt: '27/11/2026 15:08',
+          deploys7d: 0,
+          failures7d: 0,
+          files: ['/etc/redis/redis.conf', '/data/dump.rdb'],
+          envVars: [
+            { key: 'MAXMEMORY', value: '256mb', secret: false },
+            { key: 'MAXMEMORY_POLICY', value: 'allkeys-lru', secret: false },
+          ],
+          logs: [
+            { ts: '2026-12-03 10:45:00', level: 'INFO', msg: '[RDB] Background saving started by pid 19' },
+            { ts: '2026-12-03 10:45:01', level: 'INFO', msg: '[RDB] Background saving terminated with success' },
+          ],
+        },
+        {
+          id: 'n8n-worker',
+          name: 'n8n-worker',
+          domain: 'n8n.discloud.dev',
+          cluster: 'SION',
+          type: 'Automation / Worker',
+          image: 'n8nio/n8n:1.68.2',
+          status: 'stopped',
+          ramUsedMb: 0,
+          ramLimitMb: 1024,
+          cpuPercent: 0,
+          cpuLimit: '1.00 vCPU',
+          port: '5678 -> 80',
+          containerId: '5e1d9b3c8a71',
+          createdAt: '28/11/2026 09:40',
+          deploys7d: 1,
+          failures7d: 1,
+          files: ['/home/node/.n8n/config', '/home/node/.n8n/workflows.json'],
+          envVars: [
+            { key: 'N8N_PROTOCOL', value: 'https', secret: false },
+            { key: 'WEBHOOK_URL', value: 'https://n8n.discloud.dev/', secret: false },
+            { key: 'N8N_ENCRYPTION_KEY', value: 'enc_key_99281736_prod', secret: true },
+          ],
+          logs: [
+            { ts: '2026-12-02 22:14:09', level: 'ERROR', msg: '[WORKER] Falha ao conectar ao broker Redis: ECONNREFUSED (tentativa 3/3)' },
+            { ts: '2026-12-02 22:14:15', level: 'WARN', msg: '[LIFECYCLE] Contêiner parado manualmente para economia de RAM na VPS' },
+          ],
+        },
+      ],
+      snapshots: [
+        { id: '1795801535242', app: 'nano-app', date: '02/12/2026 23:15', size: '184 MB', type: 'Manual' },
+        { id: '1795801134340', app: 'palavra-do-dia', date: '27/11/2026 19:05', size: '92 MB', type: 'Snapshot' },
+        { id: '1795798381330', app: 'nanoclaw', date: '27/11/2026 16:40', size: '210 MB', type: 'Snapshot' },
+        { id: '1795797746890', app: 'meuopenclaw', date: '27/11/2026 15:22', size: '340 MB', type: 'Snapshot' },
+        { id: '1795786592368', app: 'postgres-db', date: '27/11/2026 14:55', size: '512 MB', type: 'Volume Backup' },
+      ],
+      billing: {
+        plan: 'Diamond',
+        holder: 'Edson Galvão',
+        email: 'egalvao74@gmail.com',
+        walletBalance: 'R$ 0,00',
+        method: 'PIX (Automático / Recorrente)',
+        nextChargeDate: '27 de dezembro de 2026 às 10:26',
+        nextChargeAmount: 'R$ 68,96',
+        addons: [
+          { name: 'VPS RAM 4 GB', price: 'R$ 22,96/mês' },
+          { name: 'VPS SSD NVMe 50 GB', price: 'R$ 22,00/mês' },
+          { name: 'Plano Diamond & Cluster SION (4 vCPU)', price: 'R$ 24,00/mês' },
+        ],
+        history: [
+          { date: '27/11/2026 14:52', desc: 'Add-ons VPS (4 GB RAM + 50 GB NVMe)', amount: 'R$ 44,96', status: 'Pago' },
+          { date: '27/11/2026 10:26', desc: 'Assinatura Plano Diamond', amount: 'R$ 24,00', status: 'Pago' },
+        ],
+      },
+    };
+
+    // =========================================================================
+    // THEME & NAVIGATION HELPERS
+    // =========================================================================
+    function initTheme() {
+      const saved = localStorage.getItem('discloud_vps_theme');
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = saved ? saved === 'dark' : prefersDark;
+      document.documentElement.classList.toggle('dark', isDark);
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem('discloud_vps_theme', isDark ? 'dark' : 'light');
+      showToast(
+        isDark ? 'Tema Escuro ativado' : 'Tema Claro ativado',
+        `Preferência salva em localStorage (${isDark ? 'Dark Mode' : 'Light Mode'}).`,
+        'info'
+      );
+    }
+
+    function toggleSidebar(forceOpen) {
+      const sidebar = document.getElementById('sidebar');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const isClosed = sidebar.classList.contains('-translate-x-full');
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isClosed;
+      sidebar.classList.toggle('-translate-x-full', !shouldOpen);
+      backdrop.classList.toggle('hidden', !shouldOpen);
+    }
+
+    const navSections = [
+      {
+        title: 'Principal',
+        items: [
+          { id: 'overview', label: 'Visão geral', icon: 'grid' },
+          { id: 'docker', label: 'Aplicações & Docker', icon: 'box', badge: () => state.containers.length },
+          { id: 'console', label: 'Logs & Console', icon: 'terminal' },
+        ],
+      },
+      {
+        title: 'Infraestrutura',
+        items: [
+          { id: 'docker', label: 'Projetos & Stacks', icon: 'layers', subtext: 'SION' },
+          { id: 'docker', label: 'Banco de dados', icon: 'database', subtext: '1 ativo' },
+          { id: 'docker', label: 'Domínios & Rotas', icon: 'globe', subtext: '2 ativos' },
+          { id: 'overview', label: 'VPS / Docker Host', icon: 'server', subtext: '4 vCPU' },
+        ],
+      },
+      {
+        title: 'Ferramentas',
+        items: [
+          { id: 'docker', label: 'Builds & Deploys', icon: 'hammer' },
+          { id: 'snapshots-billing', label: 'Snapshots & Billing', icon: 'camera', badge: () => state.snapshots.length },
+          { id: 'console', label: 'Atividade & Eventos', icon: 'activity' },
+          { id: 'snapshots-billing', label: 'Chaves de API & Conta', icon: 'key' },
+        ],
+      },
+    ];
+
+    function renderIcon(name, cls = 'w-4 h-4') {
+      const icons = {
+        grid: `<path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>`,
+        box: `<path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>`,
+        terminal: `<path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>`,
+        layers: `<path stroke-linecap="round" stroke-linejoin="round" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>`,
+        database: `<path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/>`,
+        globe: `<path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>`,
+        server: `<path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>`,
+        hammer: `<path stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/>`,
+        camera: `<path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/>`,
+        activity: `<path stroke-linecap="round" stroke-linejoin="round" d="M22 12h-4l-3 9L9 3l-3 9H2"/>`,
+        key: `<path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/>`,
+      };
+      return `<svg class="${cls} shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">${icons[name] || icons.box}</svg>`;
+    }
+
+    function renderSidebar() {
+      const navEl = document.getElementById('sidebar-nav');
+      navEl.innerHTML = navSections
+        .map(
+          (sec) => `
+          <div>
+            <p class="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">${sec.title}</p>
+            <div class="space-y-0.5">
+              ${sec.items
+                .map((item) => {
+                  const active = state.activeTab === item.id;
+                  const badgeVal = typeof item.badge === 'function' ? item.badge() : null;
+                  return `
+                    <button onclick="navigateTo('${item.id}'); toggleSidebar(false);" class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                      active
+                        ? 'bg-blue-600/10 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400 font-semibold'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-surface-elevatedDark'
+                    }">
+                      <span class="flex items-center gap-2.5 truncate">
+                        ${renderIcon(item.icon)}
+                        <span class="truncate">${item.label}</span>
+                      </span>
+                      ${
+                        badgeVal !== null
+                          ? `<span class="px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">${badgeVal}</span>`
+                          : item.subtext
+                          ? `<span class="text-[10px] font-mono text-slate-400">${item.subtext}</span>`
+                          : ''
+                      }
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    const tabMeta = {
+      overview: { title: 'Visão geral da VPS', crumb: ['Discloud', 'Cluster SION', 'Visão geral'] },
+      docker: { title: 'Gerenciador Docker / Aplicações', crumb: ['Discloud', 'VPS / Docker', 'Contêineres'] },
+      console: { title: 'Logs & Console ao Vivo', crumb: ['Discloud', 'Ferramentas', 'Logs & Console'] },
+      'snapshots-billing': { title: 'Snapshots & Billing', crumb: ['Discloud', 'Conta Diamond', 'Snapshots & Faturamento'] },
+    };
+
+    function renderHeaderMeta() {
+      const meta = tabMeta[state.activeTab] || tabMeta.overview;
+      document.getElementById('breadcrumb').innerHTML = meta.crumb
+        .map((part, idx) => {
+          const isLast = idx === meta.crumb.length - 1;
+          return `
+            ${idx > 0 ? `<span class="text-slate-300 dark:text-slate-600">/</span>` : ''}
+            <span class="${isLast ? 'font-semibold text-slate-900 dark:text-white truncate' : 'text-slate-500 dark:text-slate-400 hidden sm:inline'}">${part}</span>
+          `;
+        })
+        .join('');
+
+      document.querySelectorAll('.quick-tab').forEach((btn) => {
+        const isActive = btn.dataset.tab === state.activeTab;
+        btn.className = `quick-tab px-3 py-1 rounded-lg text-xs font-medium shrink-0 cursor-pointer ${
+          isActive
+            ? 'bg-blue-600 text-white shadow-xs'
+            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+        }`;
+      });
+    }
+
+    function navigateTo(tab) {
+      state.activeTab = tab;
+      renderSidebar();
+      renderHeaderMeta();
+      renderMainContent();
+    }
+
+    function handleSearch(val) {
+      state.searchQuery = val.trim().toLowerCase();
+      if (state.activeTab !== 'docker' && state.searchQuery.length > 0) {
+        state.activeTab = 'docker';
+        renderSidebar();
+        renderHeaderMeta();
+      }
+      renderMainContent();
+    }
+
+    // =========================================================================
+    // TOAST NOTIFICATIONS
+    // =========================================================================
+    function showToast(title, message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const styles = {
+        success: 'border-emerald-500/40 bg-white dark:bg-surface-elevatedDark text-slate-900 dark:text-white',
+        warn: 'border-amber-500/40 bg-white dark:bg-surface-elevatedDark text-slate-900 dark:text-white',
+        info: 'border-blue-500/40 bg-white dark:bg-surface-elevatedDark text-slate-900 dark:text-white',
+        error: 'border-rose-500/40 bg-white dark:bg-surface-elevatedDark text-slate-900 dark:text-white',
+      };
+      const dotColors = {
+        success: 'bg-emerald-500',
+        warn: 'bg-amber-500',
+        info: 'bg-blue-500',
+        error: 'bg-rose-500',
+      };
+      toast.className = `pointer-events-auto border-l-4 ${styles[type] || styles.info} border border-slate-200 dark:border-surface-borderDark rounded-xl shadow-lg p-3.5 flex items-start gap-3 text-xs`;
+      toast.innerHTML = `
+        <span class="w-2 h-2 rounded-full ${dotColors[type] || dotColors.info} mt-1.5 shrink-0"></span>
+        <div class="min-w-0 flex-1">
+          <p class="font-semibold">${title}</p>
+          <p class="text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">${message}</p>
+        </div>
+      `;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 220);
+      }, 3400);
+    }
+
+    // =========================================================================
+    // CONTAINER ACTIONS (Start, Stop, Restart, Rebuild, Inspect)
+    // =========================================================================
+    function getContainer(id) {
+      return state.containers.find((c) => c.id === id);
+    }
+
+    function appendLog(container, level, msg) {
+      const now = new Date();
+      const ts = now.toISOString().replace('T', ' ').substring(0, 19);
+      container.logs.push({ ts, level, msg });
+      if (container.logs.length > 80) container.logs.shift();
+    }
+
+    function startContainer(id) {
+      const c = getContainer(id);
+      if (!c) return;
+      c.status = 'online';
+      c.ramUsedMb = c.ramUsedMb > 0 ? c.ramUsedMb : Math.round(c.ramLimitMb * 0.25);
+      c.cpuPercent = c.cpuPercent > 0 ? c.cpuPercent : 8.5;
+      appendLog(c, 'INFO', `[DOCKER] Contêiner ${c.name} (${c.containerId}) iniciado com sucesso.`);
+      showToast('Container Iniciado', `${c.name} (${c.domain}) está ONLINE no cluster SION.`, 'success');
+      refreshActiveViews();
+    }
+
+    function stopContainer(id) {
+      const c = getContainer(id);
+      if (!c) return;
+      c.status = 'stopped';
+      c.ramUsedMb = 0;
+      c.cpuPercent = 0;
+      appendLog(c, 'WARN', `[DOCKER] Contêiner ${c.name} parado (SIGTERM). Recursos liberados.`);
+      showToast('Container Parado', `${c.name} foi interrompido e liberou memória RAM.`, 'warn');
+      refreshActiveViews();
+    }
+
+    function restartContainer(id) {
+      const c = getContainer(id);
+      if (!c) return;
+      c.status = 'restarting';
+      refreshActiveViews();
+      appendLog(c, 'INFO', `[DOCKER] Reiniciando ${c.name}...`);
+      showToast('Reiniciando Container', `Aplicando restart gracioso em ${c.name}...`, 'info');
+      setTimeout(() => {
+        c.status = 'online';
+        c.ramUsedMb = c.ramUsedMb > 0 ? c.ramUsedMb : Math.round(c.ramLimitMb * 0.27);
+        c.cpuPercent = Number((Math.random() * 14 + 4).toFixed(1));
+        appendLog(c, 'INFO', `[DOCKER] ${c.name} reiniciado e saudável (healthcheck OK).`);
+        showToast('Container Reiniciado', `${c.name} voltou a responder normalmente.`, 'success');
+        refreshActiveViews();
+      }, 750);
+    }
+
+    function rebuildContainer(id) {
+      const c = getContainer(id);
+      if (!c) return;
+      c.status = 'restarting';
+      c.deploys7d = (c.deploys7d || 0) + 1;
+      refreshActiveViews();
+      appendLog(c, 'INFO', `[BUILD] Iniciando rebuild da imagem ${c.image} para ${c.name}...`);
+      showToast('Rebuild / Deploy Disparado', `Compilando camadas e atualizando ${c.name}...`, 'info');
+      setTimeout(() => {
+        c.status = 'online';
+        c.ramUsedMb = Number((c.ramLimitMb * (0.22 + Math.random() * 0.14)).toFixed(1));
+        c.cpuPercent = Number((Math.random() * 18 + 6).toFixed(1));
+        appendLog(c, 'INFO', `[BUILD] Deploy concluído com 0 erros! Nova revisão ativa em ${c.domain}.`);
+        showToast('Deploy Concluído', `${c.name} atualizado com sucesso no cluster SION.`, 'success');
+        refreshActiveViews();
+      }, 1100);
+    }
+
+    function openInspectDrawer(id, tab = 'overview') {
+      state.selectedContainerId = id;
+      state.drawerTab = tab;
+      document.getElementById('container-drawer').classList.remove('hidden');
+      renderDrawerContent();
+    }
+
+    function closeDrawer() {
+      document.getElementById('container-drawer').classList.add('hidden');
+    }
+
+    function openDeployModal() {
+      const modal = document.getElementById('deploy-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeDeployModal() {
+      const modal = document.getElementById('deploy-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function handleNewDeploy(e) {
+      e.preventDefault();
+      const name = document.getElementById('deploy-name').value.trim().toLowerCase().replace(/\s+/g, '-');
+      const image = document.getElementById('deploy-image').value.trim();
+      const domain = document.getElementById('deploy-domain').value.trim() || `${name}.discloud.dev`;
+      const ramLimitMb = Number(document.getElementById('deploy-ram').value);
+      const cpuLimit = `${document.getElementById('deploy-cpu').value} vCPU`;
+
+      const newId = `${name}-${Date.now().toString().slice(-4)}`;
+      const newContainer = {
+        id: newId,
+        name,
+        domain,
+        cluster: 'SION',
+        type: 'Container Docker',
+        image,
+        status: 'online',
+        ramUsedMb: Number((ramLimitMb * 0.22).toFixed(1)),
+        ramLimitMb,
+        cpuPercent: 7.4,
+        cpuLimit,
+        port: '3000 -> 80',
+        containerId: Math.random().toString(16).substring(2, 14),
+        createdAt: '03/12/2026 11:25',
+        deploys7d: 1,
+        failures7d: 0,
+        files: ['/app/Dockerfile', '/app/package.json', '/app/index.js'],
+        envVars: [
+          { key: 'NODE_ENV', value: 'production', secret: false },
+          { key: 'CLUSTER', value: 'SION', secret: false },
+        ],
+        logs: [
+          { ts: '2026-12-03 11:25:00', level: 'INFO', msg: `[DEPLOY] Imagem ${image} baixada e verificada.` },
+          { ts: '2026-12-03 11:25:02', level: 'INFO', msg: `[DOCKER] Contêiner ${name} em execução em ${domain}.` },
+        ],
+      };
+
+      state.containers.unshift(newContainer);
+      state.selectedContainerId = newId;
+      closeDeployModal();
+      e.target.reset();
+      showToast('Novo Deploy Criado', `${name} (${domain}) está ONLINE no cluster SION.`, 'success');
+      refreshActiveViews();
+    }
+
+    function addEnvVar(containerId) {
+      const c = getContainer(containerId);
+      if (!c) return;
+      const keyEl = document.getElementById('new-env-key');
+      const valEl = document.getElementById('new-env-val');
+      const key = keyEl.value.trim().toUpperCase();
+      const val = valEl.value.trim();
+      if (!key || !val) {
+        showToast('Campos obrigatórios', 'Preencha a chave e o valor da variável.', 'warn');
+        return;
+      }
+      c.envVars.push({ key, value: val, secret: key.includes('KEY') || key.includes('SECRET') || key.includes('TOKEN') || key.includes('PASS') });
+      appendLog(c, 'INFO', `[ENV] Variável ${key} adicionada/atualizada em ${c.name}.`);
+      showToast('Variável Salva', `${key} adicionada ao ambiente de ${c.name}.`, 'success');
+      renderDrawerContent();
+    }
+
+    function createSnapshotNow(appName = 'nano-app') {
+      const id = String(Date.now());
+      state.snapshots.unshift({
+        id,
+        app: appName,
+        date: '03/12/2026 11:25',
+        size: '192 MB',
+        type: 'Snapshot Manual',
+      });
+      showToast('Snapshot Criado', `Snapshot #${id} gerado para ${appName}.`, 'success');
+      if (state.activeTab === 'snapshots-billing') renderMainContent();
+      renderSidebar();
+    }
+
+    function refreshActiveViews() {
+      renderSidebar();
+      renderMainContent();
+      if (!document.getElementById('container-drawer').classList.contains('hidden')) {
+        renderDrawerContent();
+      }
+    }
+
+    // =========================================================================
+    // STATUS BADGE HELPER
+    // =========================================================================
+    function statusBadge(status) {
+      if (status === 'online') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Online</span>`;
+      }
+      if (status === 'restarting') {
+        return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/25"><span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping"></span>Reiniciando</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/25"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Parado</span>`;
+    }
+
+    // =========================================================================
+    // VIEWS RENDERERS
+    // =========================================================================
+    function renderMainContent() {
+      const main = document.getElementById('main-content');
+      if (state.activeTab === 'overview') {
+        main.innerHTML = renderOverviewView();
+      } else if (state.activeTab === 'docker') {
+        main.innerHTML = renderDockerView();
+      } else if (state.activeTab === 'console') {
+        main.innerHTML = renderConsoleView();
+      } else if (state.activeTab === 'snapshots-billing') {
+        main.innerHTML = renderSnapshotsBillingView();
+      }
+    }
+
+    function renderOverviewView() {
+      const onlineCount = state.containers.filter((c) => c.status === 'online').length;
+      const totalAppRam = state.containers.reduce((acc, c) => acc + c.ramUsedMb, 0).toFixed(1);
+      const ramPct = Math.round((state.hostStats.ramUsedMb / state.hostStats.ramTotalMb) * 100);
+      const diskPct = Math.round((state.hostStats.diskUsedGb / state.hostStats.diskTotalGb) * 100);
+
+      return `
+        <!-- Top Banner: Cluster SION & Account -->
+        <div class="rounded-2xl bg-gradient-to-r from-blue-600/10 via-indigo-500/10 to-purple-500/10 dark:from-blue-600/15 dark:via-indigo-500/10 dark:to-transparent border border-blue-500/20 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-mono px-2 py-0.5 rounded-md bg-blue-600 text-white font-semibold">CLUSTER SION</span>
+              <span class="text-xs text-slate-600 dark:text-slate-300 font-medium">Uptime: <strong class="font-mono">${state.hostStats.uptime}</strong></span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">• Load: <span class="font-mono">${state.hostStats.loadAvg}</span></span>
+            </div>
+            <h1 class="text-lg sm:text-xl font-bold mt-1.5">Olá, Edson Galvão — Painel VPS & Docker</h1>
+            <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+              Plano <strong class="text-amber-600 dark:text-amber-400">Diamond</strong> • ${onlineCount} de ${state.containers.length} contêineres ativos • Próxima cobrança <strong>${state.billing.nextChargeAmount}</strong> em 27/12/2026.
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="navigateTo('docker')" class="px-3.5 py-2 rounded-xl bg-white dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark text-xs font-semibold hover:border-blue-500 cursor-pointer">
+              Gerenciar Containers
+            </button>
+            <button onclick="createSnapshotNow('nano-app')" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer">
+              + Snapshot Rápido
+            </button>
+          </div>
+        </div>
+
+        <!-- VPS Host Resource Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <!-- CPU -->
+          <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400">CPU Host (4 vCPU)</span>
+              <span class="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400">${state.hostStats.cpuPercent}%</span>
+            </div>
+            <p class="text-2xl font-bold mt-1.5 font-mono">${state.hostStats.cpuPercent}%</p>
+            <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-surface-elevatedDark mt-3 overflow-hidden">
+              <div class="h-full bg-blue-600 rounded-full" style="width: ${state.hostStats.cpuPercent}%"></div>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-2">AMD Epyc • Pico recente 51.0% em nano</p>
+          </div>
+
+          <!-- RAM -->
+          <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Memória RAM VPS</span>
+              <span class="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400">${ramPct}%</span>
+            </div>
+            <p class="text-2xl font-bold mt-1.5 font-mono">${state.hostStats.ramUsedMb} <span class="text-xs font-normal text-slate-400">/ ${state.hostStats.ramTotalMb} MB</span></p>
+            <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-surface-elevatedDark mt-3 overflow-hidden">
+              <div class="h-full bg-emerald-500 rounded-full" style="width: ${ramPct}%"></div>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-2">Containers usando <span class="font-mono">${totalAppRam} MB</span> • Add-on 4 GB</p>
+          </div>
+
+          <!-- NVMe Storage -->
+          <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400">SSD NVMe VPS</span>
+              <span class="text-xs font-mono font-semibold text-indigo-600 dark:text-indigo-400">${diskPct}%</span>
+            </div>
+            <p class="text-2xl font-bold mt-1.5 font-mono">${state.hostStats.diskUsedGb} <span class="text-xs font-normal text-slate-400">/ ${state.hostStats.diskTotalGb} GB</span></p>
+            <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-surface-elevatedDark mt-3 overflow-hidden">
+              <div class="h-full bg-indigo-500 rounded-full" style="width: ${diskPct}%"></div>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-2">NVMe 50 GB • ${(state.hostStats.diskTotalGb - state.hostStats.diskUsedGb).toFixed(1)} GB livres</p>
+          </div>
+
+          <!-- Network & Containers -->
+          <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Rede & Containers</span>
+              <span class="text-xs font-mono font-semibold text-amber-600 dark:text-amber-400">${onlineCount}/${state.containers.length} UP</span>
+            </div>
+            <p class="text-2xl font-bold mt-1.5 font-mono">↓${state.hostStats.netRxKbs} <span class="text-xs font-normal text-slate-400">↑${state.hostStats.netTxKbs} KB/s</span></p>
+            <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-surface-elevatedDark mt-3 overflow-hidden">
+              <div class="h-full bg-amber-500 rounded-full" style="width: 38%"></div>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-2">Docker Engine 27.x • Rede bridge + proxy</p>
+          </div>
+        </div>
+
+        <!-- Active Containers Quick Grid -->
+        <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark p-4 sm:p-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 class="text-base font-bold">Aplicações & Containers em Execução</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Acesso rápido a ações Docker e inspeção de logs/métricas</p>
+            </div>
+            <button onclick="navigateTo('docker')" class="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">Ver todos (${state.containers.length}) →</button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            ${state.containers
+              .map(
+                (c) => `
+              <div class="rounded-xl border border-slate-200 dark:border-surface-borderDark bg-slate-50/70 dark:bg-surface-elevatedDark/60 p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <button onclick="openInspectDrawer('${c.id}')" class="font-mono font-bold text-sm hover:text-blue-600 dark:hover:text-blue-400 truncate block text-left cursor-pointer">${c.name}</button>
+                      <p class="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">${c.domain}</p>
+                    </div>
+                    ${statusBadge(c.status)}
+                  </div>
+                  <div class="mt-3 flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400 bg-white dark:bg-surface-cardDark px-2.5 py-1.5 rounded-lg border border-slate-200/80 dark:border-surface-borderDark">
+                    <span>RAM: <strong class="text-slate-800 dark:text-slate-200">${c.ramUsedMb}</strong>/${c.ramLimitMb}MB</span>
+                    <span>CPU: <strong class="text-slate-800 dark:text-slate-200">${c.cpuPercent}%</strong></span>
+                    <span>${c.cpuLimit}</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 pt-1">
+                  ${
+                    c.status === 'online'
+                      ? `<button onclick="stopContainer('${c.id}')" class="flex-1 py-1.5 px-2 rounded-lg text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer">Parar</button>`
+                      : `<button onclick="startContainer('${c.id}')" class="flex-1 py-1.5 px-2 rounded-lg text-xs font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/25 cursor-pointer">Iniciar</button>`
+                  }
+                  <button onclick="restartContainer('${c.id}')" class="flex-1 py-1.5 px-2 rounded-lg text-xs font-medium bg-slate-200/80 dark:bg-slate-700/70 hover:bg-slate-300 dark:hover:bg-slate-600 cursor-pointer">Reiniciar</button>
+                  <button onclick="openInspectDrawer('${c.id}', 'logs')" class="py-1.5 px-2.5 rounded-lg text-xs font-medium bg-blue-600/10 text-blue-600 dark:text-blue-400 hover:bg-blue-600/20 cursor-pointer">Logs</button>
+                </div>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDockerView() {
+      const filtered = state.containers.filter((c) => {
+        const matchesStatus = state.statusFilter === 'ALL' || c.status === state.statusFilter;
+        const matchesQuery =
+          !state.searchQuery ||
+          c.name.toLowerCase().includes(state.searchQuery) ||
+          c.domain.toLowerCase().includes(state.searchQuery) ||
+          c.image.toLowerCase().includes(state.searchQuery);
+        return matchesStatus && matchesQuery;
+      });
+
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-lg sm:text-xl font-bold">Gerenciador Docker & Aplicações</h1>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Controle de ciclo de vida, rebuild, inspeção e alocação de recursos no cluster SION</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            ${['ALL', 'online', 'stopped']
+              .map((st) => {
+                const label = st === 'ALL' ? 'Todos' : st === 'online' ? 'Online' : 'Parados';
+                const active = state.statusFilter === st;
+                return `<button onclick="state.statusFilter='${st}'; renderMainContent();" class="px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${
+                  active
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark text-slate-600 dark:text-slate-300'
+                }">${label}</button>`;
+              })
+              .join('')}
+            <button onclick="openDeployModal()" class="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer">+ Novo Deploy</button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-slate-200 dark:border-surface-borderDark bg-slate-50 dark:bg-surface-elevatedDark/60 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <th class="py-3 px-4 font-semibold">Aplicação / Container</th>
+                  <th class="py-3 px-4 font-semibold">Status</th>
+                  <th class="py-3 px-4 font-semibold">Imagem / Runtime</th>
+                  <th class="py-3 px-4 font-semibold">RAM & vCPU</th>
+                  <th class="py-3 px-4 font-semibold">Domínio / Porta</th>
+                  <th class="py-3 px-4 font-semibold text-right">Ações Docker</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-surface-borderDark">
+                ${filtered
+                  .map((c) => {
+                    const ramPct = c.ramLimitMb > 0 ? Math.min(100, Math.round((c.ramUsedMb / c.ramLimitMb) * 100)) : 0;
+                    return `
+                      <tr class="hover:bg-slate-50/80 dark:hover:bg-surface-elevatedDark/40">
+                        <td class="py-3.5 px-4">
+                          <div class="font-mono font-bold text-sm text-slate-900 dark:text-white">${c.name}</div>
+                          <div class="text-[11px] text-slate-500 dark:text-slate-400">${c.type} • ID <span class="font-mono">${c.containerId}</span></div>
+                        </td>
+                        <td class="py-3.5 px-4">${statusBadge(c.status)}</td>
+                        <td class="py-3.5 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-300">${c.image}</td>
+                        <td class="py-3.5 px-4">
+                          <div class="font-mono text-[11px] font-medium">${c.ramUsedMb} / ${c.ramLimitMb} MB (${ramPct}%)</div>
+                          <div class="text-[11px] text-slate-400 font-mono">${c.cpuLimit} • CPU ${c.cpuPercent}%</div>
+                        </td>
+                        <td class="py-3.5 px-4 font-mono text-[11px]">
+                          <div class="text-blue-600 dark:text-blue-400">${c.domain}</div>
+                          <div class="text-slate-400">${c.port}</div>
+                        </td>
+                        <td class="py-3.5 px-4 text-right">
+                          <div class="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                            ${
+                              c.status === 'online'
+                                ? `<button onclick="stopContainer('${c.id}')" class="px-2.5 py-1 rounded-lg font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer">Parar</button>`
+                                : `<button onclick="startContainer('${c.id}')" class="px-2.5 py-1 rounded-lg font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/25 cursor-pointer">Iniciar</button>`
+                            }
+                            <button onclick="restartContainer('${c.id}')" class="px-2.5 py-1 rounded-lg font-medium bg-slate-100 dark:bg-surface-elevatedDark hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">Reiniciar</button>
+                            <button onclick="rebuildContainer('${c.id}')" class="px-2.5 py-1 rounded-lg font-medium bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 cursor-pointer">Rebuild</button>
+                            <button onclick="openInspectDrawer('${c.id}')" class="px-2.5 py-1 rounded-lg font-semibold bg-blue-600 text-white hover:bg-blue-500 cursor-pointer">Inspect</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderConsoleView() {
+      const selected = getContainer(state.selectedContainerId) || state.containers[0];
+      const logs = selected.logs.filter((l) => {
+        const matchesLvl = state.logFilter === 'ALL' || l.level === state.logFilter;
+        const matchesTxt = !state.logSearch || l.msg.toLowerCase().includes(state.logSearch.toLowerCase());
+        return matchesLvl && matchesTxt;
+      });
+
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-lg sm:text-xl font-bold">Logs & Console Interativo</h1>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Stream de logs em tempo real e execução de comandos no container selecionado</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select onchange="state.selectedContainerId=this.value; renderMainContent();" class="px-3 py-2 rounded-xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark text-xs font-mono font-semibold outline-none">
+              ${state.containers
+                .map((c) => `<option value="${c.id}" ${c.id === selected.id ? 'selected' : ''}>${c.name} (${c.status})</option>`)
+                .join('')}
+            </select>
+            <button onclick="appendLog(getContainer('${selected.id}'), 'INFO', '[HEARTBEAT] Probe de saúde OK - latência 3.8ms'); renderMainContent(); showToast('Novo Log Capturado', 'Linha adicionada ao stream de ${selected.name}.', 'info');" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer">
+              Simular Evento
+            </button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-slate-950 text-slate-100 border border-slate-800 overflow-hidden shadow-sm">
+          <!-- Log Toolbar -->
+          <div class="px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="flex items-center gap-1.5">
+              ${['ALL', 'INFO', 'WARN', 'ERROR']
+                .map((lvl) => {
+                  const active = state.logFilter === lvl;
+                  return `<button onclick="state.logFilter='${lvl}'; renderMainContent();" class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold cursor-pointer ${
+                    active ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }">${lvl}</button>`;
+                })
+                .join('')}
+            </div>
+            <input type="text" value="${state.logSearch}" oninput="state.logSearch=this.value; renderMainContent();" placeholder="Filtrar logs..." class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-white placeholder-slate-400 outline-none focus:border-blue-500" />
+          </div>
+
+          <!-- Log Output -->
+          <div class="p-4 font-mono text-xs space-y-1.5 max-h-80 overflow-y-auto">
+            ${
+              logs.length
+                ? logs
+                    .map((l) => {
+                      const badgeCls =
+                        l.level === 'ERROR'
+                          ? 'text-rose-400'
+                          : l.level === 'WARN'
+                          ? 'text-amber-400'
+                          : 'text-emerald-400';
+                      return `<div><span class="text-slate-500">${l.ts}</span> <span class="${badgeCls} font-semibold">[${l.level}]</span> <span class="text-slate-200">${l.msg}</span></div>`;
+                    })
+                    .join('')
+                : `<div class="text-slate-500 py-6 text-center">Nenhum log encontrado com os filtros atuais.</div>`
+            }
+          </div>
+
+          <!-- Interactive Shell Prompt -->
+          <form onsubmit="event.preventDefault(); const inp = this.querySelector('input'); if(!inp.value.trim()) return; appendLog(getContainer('${selected.id}'), 'INFO', '$ ' + inp.value.trim() + ' -> exit code 0'); inp.value=''; renderMainContent();" class="px-4 py-2.5 bg-slate-900 border-t border-slate-800 flex items-center gap-2 font-mono text-xs">
+            <span class="text-emerald-400 font-bold">root@${selected.name}:/app#</span>
+            <input type="text" placeholder="Digite um comando (ex: docker ps, cat package.json, df -h) e pressione Enter..." class="flex-1 bg-transparent text-white outline-none placeholder-slate-500" />
+          </form>
+        </div>
+      `;
+    }
+
+    function renderSnapshotsBillingView() {
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Snapshots Section -->
+          <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark p-5 space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-bold">Snapshots & Backups</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Histórico de snapshots registrados na conta (${state.snapshots.length} itens)</p>
+              </div>
+              <button onclick="createSnapshotNow('nano-app')" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer">+ Criar Snapshot</button>
+            </div>
+
+            <div class="divide-y divide-slate-100 dark:divide-surface-borderDark">
+              ${state.snapshots
+                .map(
+                  (s) => `
+                <div class="py-3 flex items-center justify-between gap-3 text-xs">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono font-bold text-slate-900 dark:text-white">${s.app}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-surface-elevatedDark text-[10px] font-mono text-slate-500">#${s.id}</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mt-0.5">${s.date} • ${s.type}</p>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="font-mono text-slate-600 dark:text-slate-300">${s.size}</span>
+                    <button onclick="showToast('Restauração Iniciada', 'Snapshot #${s.id} de ${s.app} marcado para restauração.', 'info')" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-surface-borderDark hover:bg-slate-100 dark:hover:bg-slate-800 font-medium cursor-pointer">Restaurar</button>
+                  </div>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <!-- Billing & Account Section -->
+          <div class="rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-surface-borderDark p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="text-base font-bold">Assinatura, Add-ons & Cobrança</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">${state.billing.holder} • ${state.billing.email}</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">Plano ${state.billing.plan}</span>
+            </div>
+
+            <div class="p-4 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200/80 dark:border-surface-borderDark flex items-center justify-between">
+              <div>
+                <p class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Próxima cobrança</p>
+                <p class="text-xl font-bold font-mono mt-0.5">${state.billing.nextChargeAmount}</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400">${state.billing.nextChargeDate} • ${state.billing.method}</p>
+              </div>
+              <div class="text-right">
+                <p class="text-[11px] text-slate-400">Saldo em carteira</p>
+                <p class="text-sm font-mono font-semibold mt-0.5">${state.billing.walletBalance}</p>
+              </div>
+            </div>
+
+            <div class="space-y-2 text-xs">
+              <p class="font-semibold text-slate-700 dark:text-slate-300">Recursos & Add-ons ativos</p>
+              ${state.billing.addons
+                .map(
+                  (a) => `
+                <div class="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-surface-borderDark last:border-0">
+                  <span>${a.name}</span>
+                  <span class="font-mono font-semibold">${a.price}</span>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+
+            <div class="space-y-2 text-xs pt-1">
+              <p class="font-semibold text-slate-700 dark:text-slate-300">Faturas recentes</p>
+              ${state.billing.history
+                .map(
+                  (h) => `
+                <div class="flex items-center justify-between py-1.5 text-[11px]">
+                  <div>
+                    <span class="font-medium">${h.desc}</span>
+                    <span class="text-slate-400 ml-1.5">${h.date}</span>
+                  </div>
+                  <span class="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">${h.amount} (${h.status})</span>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // INSPECTOR DRAWER RENDERER (Overview, Logs, Metrics, Env & Files)
+    // =========================================================================
+    function renderDrawerContent() {
+      const c = getContainer(state.selectedContainerId) || state.containers[0];
+      const drawerEl = document.getElementById('drawer-content');
+      const ramPct = c.ramLimitMb > 0 ? Math.min(100, Math.round((c.ramUsedMb / c.ramLimitMb) * 100)) : 0;
+
+      drawerEl.innerHTML = `
+        <div class="flex items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-surface-borderDark">
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="text-lg font-bold font-mono">${c.name}</h3>
+              ${statusBadge(c.status)}
+            </div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${c.domain} • Imagem <span class="font-mono">${c.image}</span></p>
+          </div>
+          <button onclick="closeDrawer()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="flex items-center gap-2 flex-wrap">
+          ${
+            c.status === 'online'
+              ? `<button onclick="stopContainer('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer">Parar</button>`
+              : `<button onclick="startContainer('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/25 cursor-pointer">Iniciar</button>`
+          }
+          <button onclick="restartContainer('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-surface-elevatedDark hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">Reiniciar</button>
+          <button onclick="rebuildContainer('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500 cursor-pointer">Rebuild / Deploy</button>
+        </div>
+
+        <!-- Drawer Tabs -->
+        <div class="flex items-center gap-1 border-b border-slate-200 dark:border-surface-borderDark text-xs overflow-x-auto">
+          ${[
+            { id: 'overview', label: 'Detalhes & Métricas' },
+            { id: 'logs', label: `Logs (${c.logs.length})` },
+            { id: 'env', label: `Variáveis (${c.envVars.length})` },
+            { id: 'files', label: `Arquivos (${c.files.length})` },
+          ]
+            .map((t) => {
+              const active = state.drawerTab === t.id;
+              return `<button onclick="state.drawerTab='${t.id}'; renderDrawerContent();" class="px-3 py-2 font-medium border-b-2 shrink-0 cursor-pointer ${
+                active ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-semibold' : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }">${t.label}</button>`;
+            })
+            .join('')}
+        </div>
+
+        ${
+          state.drawerTab === 'overview'
+            ? `
+          <div class="grid grid-cols-2 gap-3 text-xs">
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200/70 dark:border-surface-borderDark">
+              <span class="text-slate-400">Memória RAM</span>
+              <p class="text-base font-bold font-mono mt-1">${c.ramUsedMb} / ${c.ramLimitMb} MB (${ramPct}%)</p>
+              <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 mt-2 overflow-hidden">
+                <div class="h-full bg-blue-600" style="width: ${ramPct}%"></div>
+              </div>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200/70 dark:border-surface-borderDark">
+              <span class="text-slate-400">CPU Atual / Limite</span>
+              <p class="text-base font-bold font-mono mt-1">${c.cpuPercent}% <span class="text-xs font-normal text-slate-400">/ ${c.cpuLimit}</span></p>
+              <p class="text-[11px] text-slate-400 mt-2">Cluster ${c.cluster} • Porta ${c.port}</p>
+            </div>
+          </div>
+
+          <div class="rounded-xl border border-slate-200 dark:border-surface-borderDark p-4 space-y-2 text-xs">
+            <div class="flex justify-between"><span class="text-slate-400">Container ID</span><span class="font-mono">${c.containerId}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Criado em</span><span class="font-mono">${c.createdAt}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Deploys (7d)</span><span class="font-mono">${c.deploys7d}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Falhas (7d)</span><span class="font-mono">${c.failures7d}</span></div>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          state.drawerTab === 'logs'
+            ? `
+          <div class="rounded-xl bg-slate-950 text-slate-100 p-3.5 font-mono text-xs space-y-1.5 max-h-80 overflow-y-auto border border-slate-800">
+            ${c.logs
+              .map((l) => {
+                const col = l.level === 'ERROR' ? 'text-rose-400' : l.level === 'WARN' ? 'text-amber-400' : 'text-emerald-400';
+                return `<div><span class="text-slate-500">${l.ts}</span> <span class="${col} font-semibold">[${l.level}]</span> ${l.msg}</div>`;
+              })
+              .join('')}
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          state.drawerTab === 'env'
+            ? `
+          <div class="space-y-3 text-xs">
+            <div class="space-y-2">
+              ${c.envVars
+                .map(
+                  (v) => `
+                <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200/80 dark:border-surface-borderDark font-mono">
+                  <span class="font-semibold text-blue-600 dark:text-blue-400">${v.key}</span>
+                  <span class="text-slate-600 dark:text-slate-300 truncate">${v.secret ? '••••••••••••' : v.value}</span>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2 pt-2">
+              <input id="new-env-key" type="text" placeholder="CHAVE_EXEMPLO" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark font-mono outline-none" />
+              <input id="new-env-val" type="text" placeholder="valor" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-surface-elevatedDark border border-slate-200 dark:border-surface-borderDark font-mono outline-none" />
+              <button onclick="addEnvVar('${c.id}')" class="px-3.5 py-2 rounded-xl bg-blue-600 text-white font-semibold cursor-pointer">Adicionar</button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          state.drawerTab === 'files'
+            ? `
+          <div class="rounded-xl border border-slate-200 dark:border-surface-borderDark divide-y divide-slate-100 dark:divide-surface-borderDark text-xs font-mono">
+            ${c.files
+              .map(
+                (f) => `
+              <div class="px-3.5 py-2.5 flex items-center justify-between">
+                <span>${f}</span>
+                <span class="text-[11px] text-slate-400">rw-r--r--</span>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        `
+            : ''
+        }
+      `;
+    }
+
+    // =========================================================================
+    // LIVE SIMULATION TICK (subtle metrics & log updates)
+    // =========================================================================
+    setInterval(() => {
+      const deltaCpu = (Math.random() - 0.48) * 2.4;
+      state.hostStats.cpuPercent = Number(Math.max(8, Math.min(68, state.hostStats.cpuPercent + deltaCpu)).toFixed(1));
+      const deltaRam = Math.round((Math.random() - 0.5) * 36);
+      state.hostStats.ramUsedMb = Math.max(1450, Math.min(2650, state.hostStats.ramUsedMb + deltaRam));
+      state.hostStats.netRxKbs = Math.max(120, Math.min(1900, Math.round(state.hostStats.netRxKbs + (Math.random() - 0.5) * 140)));
+      state.hostStats.netTxKbs = Math.max(180, Math.min(2400, Math.round(state.hostStats.netTxKbs + (Math.random() - 0.5) * 180)));
+
+      state.containers.forEach((c) => {
+        if (c.status === 'online') {
+          c.cpuPercent = Number(Math.max(1.2, Math.min(48, c.cpuPercent + (Math.random() - 0.5) * 2.2)).toFixed(1));
+        }
+      });
+
+      if (state.activeTab === 'overview') {
+        renderMainContent();
+      }
+    }, 4500);
+
+    // Initialize App
+    initTheme();
+    renderSidebar();
+    renderHeaderMeta();
+    renderMainContent();
+  </script>
+</body>
+</html>

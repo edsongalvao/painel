@@ -1,0 +1,328 @@
+# TODO — Painel Administrativo da VPS
+
+**Versão:** 1.1  
+**Data:** 2026-12-04  
+**Arquitetura:** FrankenPHP com PHP `^8.6` Worker mode, SQLite WAL, SSE, WebSocket, binário único, exposição por IP com domínio gerenciado pelo painel  
+**Correlação:** este checklist detalha as 13 fases operacionais; o mapeamento para as 9 fases macro está em [plan.md](./plan.md).
+
+---
+
+## Fase 1 — Estrutura e runtime
+
+- [ ] Criar estrutura de diretórios do projeto
+- [ ] Configurar PHP `^8.6` com `declare(strict_types=1);`
+- [ ] Configurar PSR-4 no namespace `Panel`
+- [ ] Criar front controller compatível com Worker mode
+- [ ] Isolar estado por requisição no worker
+- [ ] Criar configuração Caddy/FrankenPHP fora do webroot
+- [ ] Separar o arquivo Caddy gerenciado pelo painel do Caddy de host
+- [ ] Criar unidade `systemd/tinypanel.service`
+- [ ] Criar usuário `panel-user`
+- [ ] Criar diretórios protegidos para banco, chave e configuração
+- [ ] Criar `deploy/install.sh`
+- [ ] Tornar `deploy/install.sh` idempotente
+- [ ] Validar Ubuntu 22.04
+- [ ] Validar Ubuntu 24.04
+- [ ] Validar Debian 12
+- [ ] Validar PHP 8.6 (mínimo), PHP do binário fixado e extensões obrigatórias
+- [ ] Validar Docker e Docker Compose Plugin
+- [ ] Fixar versão do FrankenPHP no release
+- [ ] Validar checksum do runtime
+- [ ] Empacotar assets no binário/release
+- [ ] Documentar rollback do release
+- [ ] Conferir a inicialização sem PHP-FPM
+- [ ] Publicar o painel por IP com porta configurável (padrão 8080)
+- [ ] Detectar IP público e interfaces locais durante a instalação
+- [ ] Exibir a URL de acesso ao final da instalação
+- [ ] Tratar a porta 80/443 ocupada como conflito, sem sobrescrever configuração existente
+
+## Fase 2 — Sessão, RBAC e auditoria
+
+- [ ] Criar migração para `users`
+- [ ] Criar migração para `sessions`
+- [ ] Criar migração para `audit_logs`
+- [ ] Criar setup da conta inicial `admin`
+- [ ] Implementar `password_hash`
+- [ ] Implementar login e logout
+- [ ] Configurar cookie `HttpOnly`
+- [ ] Configurar cookie `SameSite=Lax`
+- [ ] Configurar cookie `Secure` quando HTTPS estiver ativo
+- [ ] Implementar sessão persistida em SQLite
+- [ ] Implementar expiração e revogação de sessão
+- [ ] Implementar roles `admin` e `operator`
+- [ ] Implementar `GateService`
+- [ ] Implementar permissão `telemetry.view`
+- [ ] Implementar permissão `logs.view`
+- [ ] Implementar permissão `app.save`
+- [ ] Implementar permissão `container.control`
+- [ ] Implementar permissão `maintenance.run`
+- [ ] Implementar permissão `exposure.manage`
+- [ ] Implementar reautenticação por senha para ações sensíveis
+- [ ] Implementar validação CSRF com `hash_equals`
+- [ ] Aplicar CSRF em todos os `POST`
+- [ ] Registrar `audit_logs` em mutações
+- [ ] Testar sessão em múltiplas requisições do worker
+- [ ] Testar reinício do worker
+- [ ] Testar 403 do `operator`
+- [ ] Testar 403 sem sessão
+
+## Fase 3 — Banco SQLite
+
+- [ ] Ativar SQLite WAL mode
+- [ ] Configurar diretório protegido
+- [ ] Configurar permissões 0600 no banco
+- [ ] Configurar prepared statements
+- [ ] Criar tabela `apps`
+- [ ] Criar tabela `databases`
+- [ ] Criar tabela `firewall_rules`
+- [ ] Criar tabela `metric_samples`
+- [ ] Criar tabela `panel_domains`
+- [ ] Criar tabela `settings`
+- [ ] Configurar retenção de amostras de 24 horas
+- [ ] Configurar limite de uma amostra por minuto
+- [ ] Testar concorrência de leitura e escrita
+- [ ] Definir timeout e transações curtas
+- [ ] Verificar crescimento do banco durante polling/SSE
+
+## Fase 4 — Interface
+
+- [ ] Criar shell inspirado em Runway
+- [ ] Implementar layout responsivo
+- [ ] Implementar alternância claro/escuro
+- [ ] Compilar Tailwind CSS no release
+- [ ] Integrar DaisyUI no release
+- [ ] Integrar Alpine.js
+- [ ] Integrar HTMX
+- [ ] Criar navegação desktop
+- [ ] Criar navegação mobile
+- [ ] Criar cards de status
+- [ ] Criar drawer de inspeção
+- [ ] Criar modal de deploy
+- [ ] Criar estados de loading
+- [ ] Criar estados de sucesso
+- [ ] Criar estados de erro
+- [ ] Criar estados vazios
+- [ ] Criar seção `Domínios` com lista, busca, status e ações
+- [ ] Criar estado vazio de "Nenhum domínio personalizado"
+- [ ] Garantir funcionamento sem Node.js no host
+- [ ] Garantir assets sem CDN obrigatória
+
+## Fase 5 — Telemetria em tempo real
+
+- [ ] Ler uso de CPU
+- [ ] Ler RAM em MB e porcentagem
+- [ ] Ler swap em MB e porcentagem
+- [ ] Ler disco em GB e porcentagem
+- [ ] Ler load average 1, 5 e 15 minutos
+- [ ] Implementar endpoint SSE de métricas
+- [ ] Implementar reconexão com backoff
+- [ ] Implementar heartbeat SSE
+- [ ] Limitar assinantes SSE por usuário
+- [ ] Remover o polling HTTP de métricas a cada 4 segundos
+- [ ] Restringir HTMX a navegação parcial e formulários
+- [ ] Exibir alerta em RAM >= 80%
+- [ ] Exibir alerta em disco >= 80%
+- [ ] Verificar status do FrankenPHP/painel
+- [ ] Verificar status do Docker Engine
+- [ ] Verificar status do proxy configurado
+- [ ] Verificar status do UFW
+- [ ] Exportar diagnóstico JSON
+- [ ] Testar vazamento de memória em 1 GB
+- [ ] Testar desconexão/reconexão SSE
+
+## Fase 6 — Deploy e proxy
+
+- [ ] Implementar wizard `proxy`
+- [ ] Implementar wizard `compose`
+- [ ] Implementar wizard `static_php`
+- [ ] Implementar preset `php-frankenphp`
+- [ ] Implementar preset `node-api`
+- [ ] Implementar preset `python-asgi`
+- [ ] Implementar preset `queue-worker`
+- [ ] Criar rede `panel_internal_net`
+- [ ] Gerar Docker Compose válido
+- [ ] Validar nomes e imagens Docker
+- [ ] Gerar configuração de domínio
+- [ ] Suportar SSL automático
+- [ ] Detectar porta 80 ocupada
+- [ ] Detectar porta 443 ocupada
+- [ ] Detectar portas de aplicação ocupadas
+- [ ] Bloquear ativação em conflito
+- [ ] Preservar Caddy existente
+- [ ] Preservar proxy Nginx existente
+- [ ] Preservar certificados existentes
+- [ ] Implementar `EnvCipher`
+- [ ] Implementar AES-256-GCM
+- [ ] Armazenar chave fora do webroot
+- [ ] Configurar chave com permissão 0600
+- [ ] Evitar `.env` persistente em novos deploys
+- [ ] Injetar variáveis no processo de deploy sem incluí-las no YAML
+- [ ] Impedir segredos em logs, respostas e argumentos de processo
+
+## Fase 7 — Docker e bancos
+
+- [ ] Implementar provisionamento PostgreSQL
+- [ ] Implementar provisionamento MySQL
+- [ ] Implementar provisionamento Redis
+- [ ] Gerar senhas aleatórias
+- [ ] Criar volume persistente
+- [ ] Isolar bancos em `panel_internal_net`
+- [ ] Criptografar credenciais em repouso
+- [ ] Implementar iniciar/parar/reiniciar
+- [ ] Implementar remoção com confirmação
+- [ ] Implementar inspeção de container
+- [ ] Auditar ações de containers
+- [ ] Registrar erro sem expor segredos
+
+## Fase 8 — Firewall e SSH
+
+- [ ] Implementar wrapper `bin/panel-wrapper.sh`
+- [ ] Criar regras `allow`
+- [ ] Criar regras `deny`
+- [ ] Criar regras `delete`
+- [ ] Detectar porta SSH ativa
+- [ ] Bloquear allowlist ou deny de porta SSH ativa
+- [ ] Validar argumentos do wrapper
+- [ ] Aplicar allowlist de comandos privilegiados
+- [ ] Configurar `/etc/sudoers.d/panel-wrapper`
+- [ ] Executar `visudo -cf`
+- [ ] Implementar allowlist de origem para restringir o painel ao IP do administrador
+- [ ] Implementar cadastro de chave pública
+- [ ] Validar formato de chave pública
+- [ ] Implementar revogação de chave
+- [ ] Auditar alteração de firewall
+- [ ] Auditar alteração de chave SSH
+
+## Fase 9 — Logs e manutenção
+
+- [ ] Implementar visualizador de syslog
+- [ ] Implementar visualizador de auth
+- [ ] Implementar visualizador de logs Docker
+- [ ] Implementar filtro textual
+- [ ] Implementar endpoint SSE de logs
+- [ ] Criar `bin/maintenance-cli.php`
+- [ ] Implementar `--backup`
+- [ ] Implementar `--prune`
+- [ ] Implementar `--all`
+- [ ] Gerar dump SQL comprimido
+- [ ] Gerar dump Redis `.rdb`
+- [ ] Aplicar retenção de 7 dias
+- [ ] Remover containers parados há mais de 24 horas
+- [ ] Remover imagens Docker dangling
+- [ ] Registrar manutenção em `audit_logs`
+- [ ] Testar execução fora do ciclo web
+- [ ] Adicionar execução agendada por cron
+
+## Fase 10 — Console WebSocket
+
+- [ ] Integrar xterm.js com assets locais
+- [ ] Implementar WebSocket isolado atrás do Caddy
+- [ ] Implementar reautenticação por senha
+- [ ] Aplicar validade de 15 minutos
+- [ ] Restringir console ao `admin`
+- [ ] Criar lista branca de comandos somente leitura
+- [ ] Rejeitar comando não permitido sem executar shell
+- [ ] Validar origin e sessão/autenticação
+- [ ] Limitar conexões, payload, entrada, saída e duração de comandos
+- [ ] Encerrar conexão após logout ou expiração da sessão
+- [ ] Auditar início e tentativas de autenticação
+- [ ] Auditar comandos permitidos e rejeitados
+- [ ] Auditar fim da sessão
+- [ ] Criar verificador `bin/verify-phase10.php`
+- [ ] Validar integração real Caddy/WebSocket/systemd em VPS Linux
+
+## Fase 11 — Exposição por IP e domínio gerenciado
+
+- [ ] Publicar o painel por IP com porta configurável (padrão 8080)
+- [ ] Detectar IP público por consulta externa, com fallback para o IP da requisição e interfaces locais
+- [ ] Exibir a URL de acesso atual e o IP público na interface
+- [ ] Exibir aviso permanente de tráfego em texto claro
+- [ ] Oferecer ação rápida "restringir ao meu IP" via regra UFW de origem
+- [ ] Oferecer TLS por IP com certificado autoassinado e SAN de IP, como opt-in explícito
+- [ ] Validar formato de domínio (FQDN) e rejeitar duplicados
+- [ ] Normalizar domínio para lowercase e punycode
+- [ ] Resolver registros `A`/`AAAA` do domínio
+- [ ] Comparar o DNS resolvido com o IP público da VPS
+- [ ] Exibir estado "aguardando propagação" com re-tentativa automática
+- [ ] Detectar conflito nas portas 80/443 e bloquear a emissão sem interromper serviços existentes
+- [ ] Gerar site block do domínio no arquivo Caddy gerenciado
+- [ ] Emitir certificado via ACME (HTTP-01/TLS-ALPN-01) pelo Caddy integrado
+- [ ] Exibir status do certificado (pendente, emitido, erro) e data de validade
+- [ ] Permitir renovação manual do certificado
+- [ ] Alertar sobre certificado próximo do vencimento
+- [ ] Persistir domínio, finalidade, status e validade em `panel_domains`
+- [ ] Persistir perfil de exposição e porta em `settings`
+- [ ] Auditar criação, remoção, renovação e falhas de emissão
+- [ ] Exigir permissão de `admin`, CSRF e reautenticação nas mutações de exposição
+- [ ] Implementar remoção de domínio que devolve o painel ao perfil IP sem derrubar o acesso
+- [ ] Preservar certificados existentes na remoção do domínio
+- [ ] Garantir que o painel nunca sobrescreve Caddy/Nginx de host
+- [ ] Detectar e reportar conflito com proxy existente
+- [ ] Criar verificador `bin/verify-phase11.php`
+- [ ] Testar acesso por IP em VPS Linux
+- [ ] Testar emissão real de certificado com domínio de teste em VPS Linux
+- [ ] Testar remoção de domínio e continuidade do acesso por IP
+
+## Fase 12 — Segurança e hardening
+
+- [ ] Revisar todas as rotas mutáveis e confirmar CSRF em cada POST
+- [ ] Garantir sessão e RBAC nas rotas protegidas
+- [ ] Confirmar execução como `panel-user`, sem root
+- [ ] Confirmar acesso controlado ao Docker.sock via grupo `docker`
+- [ ] Documentar risco elevado do Docker.sock no README
+- [ ] Remover concatenação shell de consultas de disponibilidade
+- [ ] Sanitizar mensagens de erro HTTP, SSE, WebSocket e CLI
+- [ ] Impedir stack trace e mensagens internas em produção
+- [ ] Impedir exposição de caminhos internos e dados de `Config.Env`
+- [ ] Impedir exposição de segredos em arquivos de novos deploys, respostas e argumentos de processo Docker
+- [ ] Configurar cabeçalhos HTTP de segurança e política CSP compatível com Alpine
+- [ ] Validar e aplicar permissões privadas no banco, WAL/SHM, chave AES, deploy e backups
+- [ ] Limitar corpo HTTP a 64 KiB e desativar uploads PHP
+- [ ] Configurar logs de falha sem mensagens de exceção sensíveis
+- [ ] Migrar `.env` em texto claro de deploys existentes para o formato cifrado sem interromper os containers
+- [ ] Validar Caddyfile e permissões em VPS Linux
+- [ ] Exigir reautenticação para alteração de exposição, domínio e console
+- [ ] Limitar tentativas de emissão de certificado e impedir abuso do endpoint ACME
+
+## Fase 13 — Validação e release
+
+- [ ] Executar `php -l` em todos os arquivos PHP locais
+- [ ] Executar `bash -n` em todos os scripts Shell locais
+- [ ] Executar `visudo -cf` na configuração
+- [ ] Executar testes locais de autenticação
+- [ ] Executar testes locais de RBAC
+- [ ] Executar testes locais de CSRF
+- [ ] Executar testes de sessão no worker
+- [ ] Executar testes locais de SQLite WAL
+- [ ] Executar testes de SSE
+- [ ] Testar handshake, reautenticação, timeout e auditoria do WebSocket em memória
+- [ ] Validar conexão WebSocket real via serviço e Caddy
+- [ ] Testar geração local de Compose e proteção de segredos
+- [ ] Executar deploy real com Docker
+- [ ] Testar geração local de proxy e detecção de portas
+- [ ] Validar Caddyfile e proxy em integração Linux
+- [ ] Testar regras e persistência de firewall com wrapper simulado
+- [ ] Validar UFW e proteção SSH em Linux
+- [ ] Executar testes de manutenção
+- [ ] Testar instalação por uma linha com `curl`
+- [ ] Testar instalação em Ubuntu 22.04
+- [ ] Testar instalação em Ubuntu 24.04
+- [ ] Testar instalação em Debian 12
+- [ ] Testar reexecução idempotente
+- [ ] Testar VPS de 1 GB em idle
+- [ ] Testar VPS de 1 GB com SSE ativo
+- [ ] Confirmar memória estável após período definido
+- [ ] Confirmar ausência de crescimento contínuo do SQLite
+- [ ] Testar acesso por IP após a instalação
+- [ ] Testar publicação por domínio com TLS em Linux
+- [ ] Criar processo de geração de artefato versionado e checksum SHA-256
+- [ ] Validar checksum do artefato no instalador para tags estáveis
+- [ ] Publicar e validar o checksum de um release real
+- [ ] Criar notas de release
+- [ ] Criar template de notas de release
+- [ ] Documentar instruções de atualização
+- [ ] Documentar procedimento de rollback
+- [ ] Ensaiar atualização e rollback em VPS Linux
+- [ ] Confirmar instalação sem PHP-FPM
+
+O instalador valida PHP `^8.6`, compatível com `composer.json` e com o PHP 8.6 reportado pelo FrankenPHP v1.14.1. A validação de release ainda deve ser executada em Linux com PHP 8.6 (mínimo) e com a versão empacotada no binário; testes de plataforma, integração, emissão de certificado e consumo de memória permanecem pendentes.
