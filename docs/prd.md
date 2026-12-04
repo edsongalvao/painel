@@ -146,3 +146,18 @@ O FrankenPHP será executado em Worker mode sob `systemd`, com usuário sem priv
 ## 9. Recomendação Técnica
 
 Para o MVP, executar FrankenPHP em **Worker mode** como unidade `systemd`, com usuário dedicado, configuração Caddy gerenciada pelo painel fora do código público e diretório de dados protegido. O painel publica um arquivo Caddy próprio, com o site block do painel e os site blocks das aplicações, e convive com qualquer Caddy/Nginx de host sem alterá-lo. O modo clássico permanece documentado como plano de contingência para degradação do Worker mode, sem ser o caminho padrão. Tratar o proxy de aplicações e o servidor HTTP do painel como responsabilidades distintas, com verificação explícita de conflito de portas, e tratar o perfil de exposição como decisão explícita: acesso por IP após a instalação, migração para domínio com TLS por ação explícita do `admin`.
+
+## 10. Matriz de Rastreabilidade
+
+Cada eixo de decisão percorre requisito → fase do plano → fase do checklist → evidência de aceite.
+
+| Eixo | Requisitos | Fase do plano | Fase do checklist | Evidência de aceite |
+| :--- | :--- | :--- | :--- | :--- |
+| **PHP `^8.6` (série 8.x)** | RNF-01, RF-13, DoD 2 | Fase 1 | Fases 1 e 13 | `php -l` com o PHP do binário; instalador fixa e valida `^8.6` antes de ativar o serviço |
+| **FrankenPHP Worker mode** | RNF-01, RF-13, DoD 1 | Fase 1 | Fases 1, 2 e 13 | `systemctl start tinypanel.service` sem PHP-FPM; sessão e CSRF corretos entre requisições do mesmo worker |
+| **Sessão, RBAC e auditoria persistentes** | RF-01, RF-02, RF-03, RNF-03 | Fase 2 | Fases 2, 3 e 12 | 403 sem sessão, 403 para `operator` em ação de `admin`, evento completo em `audit_logs` |
+| **Acesso por IP da VPS** | RF-15, RNF-05, RNF-08, DoD 8 | Fases 1 e 8 | Fases 1, 8, 11 e 13 | `curl -I http://<ip-publico>:8080/health` responde após a instalação, sem DNS e sem certificado |
+| **Domínio gerenciado pelo painel** | RF-16, RNF-05, RNF-08, DoD 9 | Fase 8 | Fases 11 e 13 | Emissão real de certificado e `https://<dominio>` respondendo; remoção do domínio sem derrubar o acesso por IP |
+| **Telemetria por SSE** | RF-04, RF-06, RNF-06 | Fase 4 | Fases 5 e 13 | Reconexão com backoff, heartbeat, retenção de 24h e sem crescimento do SQLite |
+| **Console WebSocket isolado** | RF-12, RNF-04 | Fase 7 | Fases 10 e 13 | Handshake real via Caddy, reautenticação de 15 minutos e auditoria de comandos |
+| **Secrets cifrados em repouso** | RF-09, RF-10, RNF-07 | Fases 5 e 6 | Fases 6, 7 e 12 | `EnvCipher` AES-256-GCM, chave `0600` fora do webroot e ausência de segredo em logs, HTML e argumentos de processo |
