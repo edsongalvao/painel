@@ -220,13 +220,38 @@ diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
 - [ ] Preservar Caddy existente
 - [ ] Preservar proxy Nginx existente
 - [ ] Preservar certificados existentes
-- [ ] Implementar `EnvCipher`
-- [ ] Implementar AES-256-GCM
-- [ ] Armazenar chave fora do webroot
-- [ ] Configurar chave com permissão 0600
+- [x] Implementar `EnvCipher`
+- [x] Implementar AES-256-GCM
+- [x] Armazenar chave fora do webroot
+- [x] Configurar chave com permissão 0600
 - [ ] Evitar `.env` persistente em novos deploys
 - [ ] Injetar variáveis no processo de deploy sem incluí-las no YAML
-- [ ] Impedir segredos em logs, respostas e argumentos de processo
+- [x] Impedir segredos em logs, respostas e argumentos de processo
+
+O `EnvCipher` cifra as variáveis de ambiente com **AES-256-GCM** e o `EnvStore`
+guarda o resultado em repouso. A chave vive em `/etc/tinypanel/env.key`, fora do
+webroot, com permissão `0600` e dono do `panel-user` — o mesmo caminho e as mesma
+permissão que o instalador já usava para a chave de ambiente, de modo que a
+instalação e o painel compartilham a chave sem duplicá-la. O payload é
+versionado (`v1:iv:tag:texto cifrado`), com IV sorteado por operação, e o nome
+da variável entra como dado adicional autenticado: um valor cifrado não pode ser
+movido de uma variável para outra. A decifragem falha — em vez de devolver texto
+indevido — quando a chave está errada, o dado foi adulterado ou o contexto
+divergiu.
+
+Os segredos não aparecem em argumentos de processo: o CLI lê o valor da entrada
+padrão, e nunca de `argv`. A listagem devolve valores mascarados, e o texto claro
+só sai por pedido explícito (`env:get --reveal`). Nenhuma escrita de log recebe
+valor em claro.
+
+Validado na VPS real (Debian 12, FrankenPHP v1.14.1, PHP 8.6): `tests/phase6.php`
+com **73 verificações e 0 falhas** — as três checagens de modo POSIX só rodam
+fora do Windows — e o fluxo completo pelo CLI, com a chave em `0600`, o store em
+`0600`, o arquivo em disco sem nenhum texto claro e o segredo ausente de
+`ps` e de `/proc/*/cmdline`.
+
+Ficam pendentes os dois itens de deploy, que dependem do wizard: evitar `.env`
+persistente e injetar as variáveis no processo de deploy sem incluí-las no YAML.
 
 ## Fase 7 — Docker e bancos
 

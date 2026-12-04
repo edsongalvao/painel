@@ -21,6 +21,8 @@ declare(strict_types=1);
 
 namespace Panel;
 
+use Panel\Security\EnvCipher;
+use Panel\Security\EnvStore;
 use Panel\Security\GateService;
 use Panel\System\Application;
 
@@ -173,6 +175,88 @@ switch ($command) {
 
         break;
 
+    case 'env:list':
+        $store = $application->envStore();
+
+        foreach ($store->masked() as $name => $masked) {
+            printf("%-32s %s\n", $name, $masked);
+        }
+
+        printf("%d variável(is) cifrada(s) em %s\n", $store->count(), $store->path());
+
+        break;
+
+    case 'env:set':
+        $name = (string) ($options['name'] ?? '');
+
+        if ($name === '') {
+            $fail('env:set exige --name.');
+        }
+
+        if (!EnvStore::isValidName($name)) {
+            $fail('nome de variável inválido: ' . $name);
+        }
+
+        // O valor vem da entrada padrão, nunca dos argumentos: um segredo em
+        // argv aparece na lista de processos do host.
+        $value = readSecretFromStdin($name);
+
+        try {
+            $application->envStore()->set($name, $value);
+        } catch (\Throwable $exception) {
+            $fail($exception->getMessage());
+        }
+
+        printf("Variável %s gravada cifrada (AES-256-GCM).\n", $name);
+
+        break;
+
+    case 'env:get':
+        $name = (string) ($options['name'] ?? '');
+
+        if ($name === '') {
+            $fail('env:get exige --name.');
+        }
+
+        $store = $application->envStore();
+
+        if (!$store->has($name)) {
+            $fail('variável não encontrada: ' . $name);
+        }
+
+        if (($options['reveal'] ?? '') === '1') {
+            printf("%s\n", (string) $store->get($name));
+
+            break;
+        }
+
+        printf("%s = %s\n", $name, EnvCipher::mask($name));
+
+        break;
+
+    case 'env:remove':
+        $name = (string) ($options['name'] ?? '');
+
+        if ($name === '') {
+            $fail('env:remove exige --name.');
+        }
+
+        $application->envStore()->remove($name);
+
+        printf("Variável %s removida.\n", $name);
+
+        break;
+
+    case 'env:key':
+        $keyPath = $application->config()->envKeyPath();
+        $mode = is_file($keyPath) ? (fileperms($keyPath) & 0777) : 0;
+
+        printf("chave:  %s\n", $keyPath);
+        printf("modo:   %04o\n", $mode);
+        printf("dados:  %s\n", $application->config()->envStorePath());
+
+        break;
+
     case '':
     case '-h':
     case '--help':
@@ -186,6 +270,11 @@ switch ($command) {
           user:password --email=... [--password=...]
           session:revoke [--email=...]
           audit:list [--limit=25]
+          env:list
+          env:set --name=NOME          (o valor é lido da entrada padrão)
+          env:get --name=NOME [--reveal]
+          env:remove --name=NOME
+          env:key
 
         TXT);
 
@@ -215,4 +304,35 @@ function parseOptions(array $arguments): array
     }
 
     return $options;
+}
+
+/**
+ * Lê um segredo da entrada padrão, sem eco no terminal.
+ *
+ * O valor nunca vem dos argumentos do processo: em argv ele apareceria na
+ * listagem de processos do host, legível por qualquer usuário da máquina.
+ */
+function readSecretFromStdin(string $name): string
+{
+    $interactive = function_exists('stream_isatty') && @stream_isatty(STDIN);
+
+    if ($interactive) {
+        fwrite(STDOUT, sprintf('Valor de %s (não será exibido): ', $name));
+
+        if (function_exists('shell_exec')) {
+            @shell_exec('stty -echo 2>/dev/null');
+        }
+    }
+
+    $value = stream_get_contents(STDIN);
+
+    if ($interactive) {
+        if (function_exists('shell_exec')) {
+            @shell_exec('stty echo 2>/dev/null');
+        }
+
+        fwrite(STDOUT, PHP_EOL);
+    }
+
+    return rtrim($value, "\r\n");
 }

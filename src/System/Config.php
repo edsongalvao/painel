@@ -44,6 +44,22 @@ final class Config
         return $this->dataDir . '/panel.sqlite';
     }
 
+    /**
+     * Chave do EnvCipher: fora do webroot, com permissão 0600.
+     */
+    public function envKeyPath(): string
+    {
+        return $this->configDir . '/env.key';
+    }
+
+    /**
+     * Arquivo com as variáveis cifradas em repouso.
+     */
+    public function envStorePath(): string
+    {
+        return $this->dataDir . '/env/variables.json';
+    }
+
     public function isProduction(): bool
     {
         return !$this->debug;

@@ -18,6 +18,8 @@ use Panel\Security\GateService;
 use Panel\Security\Reauth;
 use Panel\Security\SessionManager;
 use Panel\Telemetry\MetricStore;
+use Panel\Security\EnvCipher;
+use Panel\Security\EnvStore;
 use Panel\Telemetry\MetricsStream;
 use Panel\Telemetry\ProcMetricsSource;
 use Panel\Telemetry\ServiceStatus;
@@ -266,6 +268,19 @@ final class Application
     public function metricsStream(): MetricsStream
     {
         return $this->stream;
+    }
+
+    /**
+     * Armazenamento cifrado das variáveis de ambiente.
+     *
+     * A chave é criada sob demanda, fora do webroot e com permissão 0600.
+     */
+    public function envStore(): EnvStore
+    {
+        return new EnvStore(
+            EnvCipher::ensureKeyFile($this->config->envKeyPath(), $this->config->publicDir),
+            $this->config->envStorePath(),
+        );
     }
 
     public function currentUser(): ?User
