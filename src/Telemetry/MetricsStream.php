@@ -10,6 +10,12 @@ namespace Panel\Telemetry;
  * A conexão é deliberadamente curta: o servidor entrega os eventos por um
  * tempo limitado e o navegador reabre a conexão com recuo exponencial. Isso
  * mantém o worker do FrankenPHP livre e evita consumidores duplicados.
+ *
+ * O limite de assinantes é compartilhado entre os workers por um contador em
+ * arquivo. Ele não pode ser um estado estático: no modo Worker o FrankenPHP
+ * usa threads, e cada thread tem o seu próprio estado PHP — um contador
+ * estático contaria assinantes por thread e o limite nunca seria atingido.
+ * O `flock` serializa a leitura e a escrita entre threads e processos.
  */
 final class MetricsStream
 {
@@ -21,14 +27,26 @@ final class MetricsStream
 
     public const MAX_PER_USER = 2;
 
-    /** @var array<int, int> Assinantes ativos por usuário, no processo. */
-    private static array $active = [];
+    /** Contagem vencida é descartada: um worker morto não pode segurar vaga. */
+    private const EXPIRY_SECONDS = 120;
+
+    private string $stateDir;
 
     public function __construct(
         private readonly int $maxDuration = self::MAX_DURATION_SECONDS,
         private readonly int $interval = self::INTERVAL_SECONDS,
         private readonly int $heartbeat = self::HEARTBEAT_SECONDS,
+        ?string $stateDir = null,
     ) {
+        $this->stateDir = rtrim($stateDir ?? (sys_get_temp_dir() . '/tinypanel-streams'), '/');
+    }
+
+    /**
+     * Diretório onde o contador de assinantes é mantido.
+     */
+    public function stateDirectory(): string
+    {
+        return $this->stateDir;
     }
 
     /**
@@ -36,33 +54,104 @@ final class MetricsStream
      */
     public function acquire(int $userId): bool
     {
-        $current = self::$active[$userId] ?? 0;
+        $handle = $this->openCounter($userId);
 
-        if ($current >= self::MAX_PER_USER) {
+        if ($handle === null) {
             return false;
         }
 
-        self::$active[$userId] = $current + 1;
+        try {
+            if (!flock($handle, LOCK_EX)) {
+                fclose($handle);
 
-        return true;
+                return false;
+            }
+
+            $state = $this->readState($handle);
+            $count = $state['count'];
+            $updated = $state['updated'];
+
+            if ($updated === null || (time() - $updated) > self::EXPIRY_SECONDS) {
+                $count = 0;
+            }
+
+            if ($count >= self::MAX_PER_USER) {
+                flock($handle, LOCK_UN);
+                fclose($handle);
+
+                return false;
+            }
+
+            $this->writeState($handle, $count + 1);
+            flock($handle, LOCK_UN);
+            fclose($handle);
+
+            return true;
+        } catch (\Throwable) {
+            fclose($handle);
+
+            return false;
+        }
     }
 
     public function release(int $userId): void
     {
-        $current = self::$active[$userId] ?? 0;
+        $handle = $this->openCounter($userId);
 
-        if ($current <= 1) {
-            unset(self::$active[$userId]);
-
+        if ($handle === null) {
             return;
         }
 
-        self::$active[$userId] = $current - 1;
+        try {
+            if (!flock($handle, LOCK_EX)) {
+                fclose($handle);
+
+                return;
+            }
+
+            $state = $this->readState($handle);
+            $count = max(0, $state['count'] - 1);
+
+            $this->writeState($handle, $count);
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        } catch (\Throwable) {
+            fclose($handle);
+        }
     }
 
+    /**
+     * Assinantes ativos registrados para o usuário.
+     */
     public function activeFor(int $userId): int
     {
-        return self::$active[$userId] ?? 0;
+        $handle = $this->openCounter($userId);
+
+        if ($handle === null) {
+            return 0;
+        }
+
+        try {
+            if (!flock($handle, LOCK_SH)) {
+                fclose($handle);
+
+                return 0;
+            }
+
+            $state = $this->readState($handle);
+            flock($handle, LOCK_UN);
+            fclose($handle);
+
+            if ($state['updated'] === null || (time() - $state['updated']) > self::EXPIRY_SECONDS) {
+                return 0;
+            }
+
+            return $state['count'];
+        } catch (\Throwable) {
+            fclose($handle);
+
+            return 0;
+        }
     }
 
     /**
@@ -105,5 +194,65 @@ final class MetricsStream
                 sleep($this->interval);
             }
         }
+    }
+
+    /**
+     * @return resource|null
+     */
+    private function openCounter(int $userId)
+    {
+        if (!is_dir($this->stateDir) && !@mkdir($this->stateDir, 0750, true) && !is_dir($this->stateDir)) {
+            return null;
+        }
+
+        $path = $this->stateDir . '/' . $userId . '.json';
+        $handle = @fopen($path, 'c+');
+
+        if ($handle === false) {
+            return null;
+        }
+
+        @chmod($path, 0640);
+
+        return $handle;
+    }
+
+    /**
+     * @param resource $handle
+     *
+     * @return array{count: int, updated: int|null}
+     */
+    private function readState($handle): array
+    {
+        rewind($handle);
+        $contents = stream_get_contents($handle);
+
+        if ($contents === false || $contents === '') {
+            return ['count' => 0, 'updated' => null];
+        }
+
+        $decoded = json_decode($contents, true);
+
+        if (!is_array($decoded)) {
+            return ['count' => 0, 'updated' => null];
+        }
+
+        return [
+            'count' => (int) ($decoded['count'] ?? 0),
+            'updated' => isset($decoded['updated']) ? (int) $decoded['updated'] : null,
+        ];
+    }
+
+    /**
+     * @param resource $handle
+     */
+    private function writeState($handle, int $count): void
+    {
+        $payload = json_encode(['count' => $count, 'updated' => time()]);
+
+        ftruncate($handle, 0);
+        rewind($handle);
+        fwrite($handle, $payload === false ? '{}' : $payload);
+        fflush($handle);
     }
 }

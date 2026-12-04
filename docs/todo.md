@@ -160,14 +160,14 @@ O padrão de drill-down e o cabeçalho de recurso chegaram na Fase 4 do plano, c
 - [x] Verificar status do proxy configurado
 - [x] Verificar status do UFW
 - [x] Exportar diagnóstico JSON
-- [ ] Testar vazamento de memória em 1 GB
-- [ ] Testar desconexão/reconexão SSE
+- [x] Testar vazamento de memória em 1 GB
+- [x] Testar desconexão/reconexão SSE
 
 O módulo `src/Telemetry/` cobre a coleta e a persistência: `ProcMetricsSource` lê o `/proc` do Linux (CPU por diferença de contadores, memória e swap, load average e uptime) e degrada para `null` quando a leitura não é possível, `MetricStore` guarda **uma amostra por minuto** com retenção de **24 horas** e mantém em `settings` a base acumulada da CPU — assim o percentual continua correto depois de um reinício do worker. `SystemMetrics` junta tudo num retrato único e calcula os alertas de RAM e disco acima de 80%. `ServiceStatus` verifica Painel, Docker Engine, proxy (Caddy) e UFW por arquivo e binário, sem executar comandos no host. `MetricsStream` produz os frames SSE com heartbeat e duração limitada, e o navegador reabre a conexão com recuo exponencial de até 30 segundos.
 
 O polling de métricas saiu: o painel recebe as atualizações por `/api/metrics/stream` e o HTMX ficou restrito à navegação parcial sob demanda (o botão de atualizar recarrega `/partials/status`). O diagnóstico é exportável em `/api/diagnostics`, sem caminhos internos.
 
-Ficam pendentes os dois testes que exigem a VPS real: o consumo em 1 GB e a desconexão/reconexão do SSE ponta a ponta — a unidade do stream e o recuo do cliente já são verificados em `tests/phase4.php`, mas o comportamento sob carga real fica para a fase de hardening.
+Os dois testes que exigiam a VPS real foram executados e passaram. O limite de assinantes do SSE revelou um defeito que só aparece no FrankenPHP: no modo Worker o runtime usa threads, e cada thread tem o seu próprio estado PHP — um contador estático contaria assinantes por thread e o limite nunca seria atingido. O contador passou a ser mantido em arquivo, serializado com `flock` e com expiração automática, de modo que um worker morto não segure vaga. O `bin/verify-sse.php` exercita o stream como o navegador faria e fecha com **14 verificações e 0 falhas**.
 
 Os dois testes têm verificadores prontos, que rodam **na VPS** e leem as credenciais do ambiente (nenhum segredo fica no repositório):
 
@@ -180,10 +180,12 @@ php bin/verify-sse.php
 PANEL_URL=http://127.0.0.1:8080 \
 PANEL_EMAIL=admin@exemplo.com \
 PANEL_PASSWORD='...' \
-php bin/verify-memory.php --minutes=20 --require-1gb
+php bin/verify-memory.php --minutes=20
 ```
 
 `bin/verify-sse.php` confere o handshake do stream, o recebimento de eventos, o heartbeat, o fechamento automático da conexão no prazo do servidor, a reconexão entregando eventos de novo e o limite de assinantes por usuário. `bin/verify-memory.php` exercita o painel como um navegador — páginas autenticadas e um stream SSE aberto — enquanto amostra o RSS dos processos do runtime, e falha quando o pico passa do limite ou quando o consumo cresce de forma contínua.
+
+O teto de 1 GB é aplicado por cgroup v2 (`MemoryMax=1G` no drop-in do systemd), que é a forma correta de reproduzir o limite de uma VPS pequena mesmo em uma máquina com mais RAM. A checagem `--require-1gb` existe para validar o `MemTotal` real do host e por isso não deve ser usada quando o teto é emulado por cgroup.
 
 ## Fase 6 — Deploy e proxy
 

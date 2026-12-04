@@ -213,8 +213,21 @@ $panelRssMb = static function (string $explicitPid): array {
 
             $command = str_replace("\0", ' ', $contents);
 
+            // O próprio verificador e o shell que o executa mencionam o
+            // FrankenPHP na linha de comando e seriam contados como se fossem
+            // o painel, inflando a medição de RSS.
+            if (str_contains($command, 'php-cli') || str_contains($command, 'verify-')) {
+                continue;
+            }
+
             if (str_contains($command, 'frankenphp') || str_contains($command, 'public/index.php')) {
-                $pids[] = (int) basename(dirname($cmdline));
+                $pid = (int) basename(dirname($cmdline));
+
+                if ($pid === getmypid()) {
+                    continue;
+                }
+
+                $pids[] = $pid;
             }
         }
     }
@@ -310,10 +323,12 @@ if ($hostMemory === null) {
             number_format($hostMemory, 0, ',', '.') . ' MB'
         );
     } else {
+        // O teto pode ser emulado por cgroup num host com mais RAM: o que
+        // importa é o limite aplicado ao serviço, não o MemTotal da máquina.
         $check(
             'host tem cerca de 1 GB',
-            true,
-            '@' . number_format($hostMemory, 0, ',', '.') . ' MB — use --require-1gb para exigir'
+            false,
+            '@' . number_format($hostMemory, 0, ',', '.') . ' MB — teto emulado por cgroup; use --require-1gb para exigir o MemTotal real'
         );
     }
 }

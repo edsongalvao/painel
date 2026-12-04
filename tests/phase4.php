@@ -386,7 +386,10 @@ $assert('docker com binário e sem socket fica em atenção', ($dockerState['sta
 
 echo "\nStream SSE\n";
 
-$stream = new MetricsStream(60, 0, 5);
+// O estado do contador é compartilhado em disco: cada execução usa um
+// diretório próprio para não herdar a contagem da execução anterior.
+$streamState = sys_get_temp_dir() . '/tinypanel-stream-test-' . bin2hex(random_bytes(6));
+$stream = new MetricsStream(60, 0, 5, $streamState);
 $frames = iterator_to_array($stream->frames(static fn (): array => ['cards' => []], 2));
 $assert('o stream emite o número de eventos pedido', count($frames) === 2);
 $assert('frame usa o evento metrics', str_starts_with($frames[0] ?? '', 'event: metrics'));
@@ -398,6 +401,12 @@ $assert('terceiro assinante é recusado', $stream->acquire(42) === false);
 $assert('outro usuário não é afetado', $stream->acquire(43) === true);
 $stream->release(42);
 $assert('liberar vaga abre espaço', $stream->acquire(42) === true);
+
+// O modo Worker do FrankenPHP usa threads: cada thread tem o próprio estado
+// estático do PHP. O contador precisa ser compartilhado entre instâncias.
+$otherWorker = new MetricsStream(60, 0, 5, $stream->stateDirectory());
+$assert('contador é compartilhado entre instâncias', $otherWorker->activeFor(42) === 2, 'ativos ' . $otherWorker->activeFor(42));
+$assert('instância nova respeita o limite global', $otherWorker->acquire(42) === false);
 
 echo "\nDrill-down de recursos\n";
 

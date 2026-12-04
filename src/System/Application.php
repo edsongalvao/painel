@@ -122,7 +122,14 @@ final class Application
             is_dir($config->dataDir) ? $config->dataDir : $config->panelDir
         );
         $services = new ServiceStatus($config->configDir, [], self::$workerMode);
-        $stream = new MetricsStream();
+        // O contador de assinantes vive no disco: o estado estático do PHP é
+        // por thread no modo Worker e não serviria para limitar o stream.
+        $stream = new MetricsStream(
+            MetricsStream::MAX_DURATION_SECONDS,
+            MetricsStream::INTERVAL_SECONDS,
+            MetricsStream::HEARTBEAT_SECONDS,
+            $config->dataDir . '/streams',
+        );
 
         $application = new self(
             $config,
@@ -166,7 +173,14 @@ final class Application
             is_dir($config->dataDir) ? $config->dataDir : $config->panelDir
         );
         $services = new ServiceStatus($config->configDir, [], self::$workerMode);
-        $stream = new MetricsStream();
+        // O contador de assinantes vive no disco: o estado estático do PHP é
+        // por thread no modo Worker e não serviria para limitar o stream.
+        $stream = new MetricsStream(
+            MetricsStream::MAX_DURATION_SECONDS,
+            MetricsStream::INTERVAL_SECONDS,
+            MetricsStream::HEARTBEAT_SECONDS,
+            $config->dataDir . '/streams',
+        );
 
         $application = new self(
             $config,

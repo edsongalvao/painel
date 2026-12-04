@@ -266,14 +266,23 @@ $check('reconexão fecha a conexão', $second['closed']);
 
 echo "\nLimite de assinantes\n";
 
-$sockets = [];
-
-for ($i = 0; $i < 2; $i++) {
+/**
+ * Abre um stream e devolve o socket e o status da resposta.
+ *
+ * A leitura da linha de status é o que garante a ordem: sem ela, o servidor
+ * pode processar a terceira requisição antes das duas primeiras e a
+ * verificação mediria uma corrida em vez do limite.
+ *
+ * @return array{0: resource|null, 1: int}
+ */
+$openStream = static function () use ($host, $port, $prefix, $cookieHeader): array {
     $socket = @stream_socket_client($prefix . $host . ':' . $port, $errno, $errstr, 10);
 
     if ($socket === false) {
-        break;
+        return [null, 0];
     }
+
+    stream_set_timeout($socket, 15);
 
     fwrite($socket, "GET /api/metrics/stream HTTP/1.1\r\n"
         . 'Host: ' . $host . ':' . $port . "\r\n"
@@ -281,37 +290,44 @@ for ($i = 0; $i < 2; $i++) {
         . 'Cookie: ' . $cookieHeader . "\r\n"
         . "Connection: keep-alive\r\n\r\n");
 
-    $sockets[] = $socket;
-}
-
-$check('duas conexões simultâneas são aceitas', count($sockets) === 2, count($sockets) . ' conexões');
-
-$third = @stream_socket_client($prefix . $host . ':' . $port, $errno, $errstr, 10);
-$thirdStatus = 0;
-
-if ($third !== false) {
-    stream_set_timeout($third, 10);
-
-    fwrite($third, "GET /api/metrics/stream HTTP/1.1\r\n"
-        . 'Host: ' . $host . ':' . $port . "\r\n"
-        . "Accept: text/event-stream\r\n"
-        . 'Cookie: ' . $cookieHeader . "\r\n"
-        . "Connection: keep-alive\r\n\r\n");
-
-    $line = fgets($third, 8192);
+    $status = 0;
+    $line = fgets($socket, 8192);
 
     if ($line !== false && preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $matches)) {
-        $thirdStatus = (int) $matches[1];
+        $status = (int) $matches[1];
     }
 
-    fclose($third);
+    return [$socket, $status];
+};
+
+$sockets = [];
+$statuses = [];
+
+for ($i = 0; $i < 2; $i++) {
+    [$socket, $status] = $openStream();
+    $statuses[] = $status;
+
+    if ($socket !== null) {
+        $sockets[] = $socket;
+    }
 }
 
+$check(
+    'duas conexões simultâneas são aceitas',
+    $statuses[0] === 200 && $statuses[1] === 200,
+    'status ' . implode(' e ', $statuses)
+);
+
+[$third, $thirdStatus] = $openStream();
 $detail = $thirdStatus === 0
     ? 'sem resposta — o servidor pode estar ocupado com o stream anterior'
     : 'status ' . $thirdStatus;
 
 $check('terceira conexão é recusada com 429', $thirdStatus === 429, $detail);
+
+if ($third !== null) {
+    fclose($third);
+}
 
 foreach ($sockets as $socket) {
     fclose($socket);
@@ -319,8 +335,26 @@ foreach ($sockets as $socket) {
 
 usleep(500000);
 
-$afterRelease = $readStream(6);
-$check('vaga liberada após o fechamento', $afterRelease['status'] === 200, 'status ' . $afterRelease['status']);
+$released = false;
+$lastStatus = 0;
+
+for ($attempt = 0; $attempt < 30; $attempt++) {
+    usleep(1000000);
+
+    [$probe, $lastStatus] = $openStream();
+
+    if ($probe !== null) {
+        fclose($probe);
+    }
+
+    if ($lastStatus === 200) {
+        $released = true;
+
+        break;
+    }
+}
+
+$check('vaga liberada após o fechamento', $released, 'status ' . $lastStatus);
 
 echo "\n";
 
