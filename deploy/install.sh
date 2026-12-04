@@ -394,6 +394,7 @@ main() {
 
     echo "VPS Admin instalado em $PANEL_DIR"
     echo "Painel disponível em http://${primary_ip:-127.0.0.1}:${PANEL_PORT}"
+    echo "Se houver firewall externo do provedor, libere ${PANEL_PORT}/tcp para acesso público."
 }
 
 main "$@"

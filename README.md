@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/edsongalvao/painel/main/deploy/inst
 
 Esse comando usa `main`, uma referência mutável apropriada para instalação de desenvolvimento. Para produção, fixe uma tag estável conforme [docs/release.md](docs/release.md).
 
-O padrão serve o painel em todas as interfaces na porta `8080`. O instalador libera `8080/tcp` no UFW quando ele está instalado e não altera Caddy/Nginx ou certificados existentes de outros serviços. Como a exposição padrão é HTTP sem TLS, use senha forte e restrinja o acesso pela firewall do provedor quando possível; para produção, publique o painel atrás de um proxy TLS confiável.
+O padrão serve o painel em todas as interfaces na porta `8080`. O instalador libera `8080/tcp` no UFW quando ele está instalado e não altera Caddy/Nginx ou certificados existentes de outros serviços. Se o provedor mantiver um firewall externo, libere `8080/tcp` nele também. Como a exposição padrão é HTTP sem TLS, use senha forte e restrinja o acesso quando possível; para produção, publique o painel atrás de um proxy TLS confiável.
 
 > **Privilégio Docker:** o processo do painel recebe acesso ao grupo `docker` para operar containers e executar manutenção. Acesso ao socket Docker equivale, na prática, a privilégio de root na VPS; restrinja o acesso ao painel e ao servidor.
 

@@ -4,3 +4,6 @@
 *.sqlite-wal
 *.sqlite-shm
 /dist/
+
+# Documento local com detalhes de acesso à VPS
+docs/ssh-config.md
