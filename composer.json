@@ -1,0 +1,31 @@
+{
+  "name": "edsongalvao/tinypanel",
+  "description": "TinyPanel — painel administrativo single-node para VPS Linux (FrankenPHP Worker, PHP 8.6)",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": "^8.6",
+    "ext-curl": "*",
+    "ext-json": "*",
+    "ext-mbstring": "*",
+    "ext-openssl": "*",
+    "ext-pdo": "*",
+    "ext-pdo_sqlite": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "Panel\\": "src/"
+    }
+  },
+  "config": {
+    "optimize-autoloader": true,
+    "sort-packages": true,
+    "platform-check": false
+  },
+  "scripts": {
+    "test": "php tests/smoke.php",
+    "verify": "php bin/verify-phase1.php"
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

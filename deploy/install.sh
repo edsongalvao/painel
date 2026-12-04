@@ -1,0 +1,548 @@
+#!/usr/bin/env bash
+#
+# Instalador idempotente do TinyPanel.
+#
+# Executa em Ubuntu 22.04/24.04 LTS e Debian 12, instala o FrankenPHP fixado
+# (PHP 8.6) em Worker mode e publica o painel no perfil de exposição por IP.
+# Reexecutar o script não duplica usuário, diretório, unidade ou regra de
+# sudoers.
+#
+# Uso:
+#   curl -fsSL https://raw.githubusercontent.com/edsongalvao/painel/main/deploy/install.sh | sudo -E bash
+#
+# Variáveis de ambiente reconhecidas:
+#   PANEL_REF      referência do código (tag vX.Y.Z ou main). Padrão: main
+#   PANEL_REPO     repositório de origem. Padrão: edsongalvao/painel
+#   PANEL_DIR      diretório de instalação. Padrão: /opt/tinypanel
+#   PANEL_PORT     porta do perfil de exposição por IP. Padrão: 8080
+
+set -Eeuo pipefail
+
+PANEL_REPO="${PANEL_REPO:-edsongalvao/painel}"
+PANEL_REF="${PANEL_REF:-main}"
+PANEL_DIR="${PANEL_DIR:-/opt/tinypanel}"
+PANEL_CONFIG_DIR="${PANEL_CONFIG_DIR:-/etc/tinypanel}"
+PANEL_STATE_DIR="${PANEL_STATE_DIR:-/var/lib/tinypanel}"
+PANEL_USER="${PANEL_USER:-panel-user}"
+PANEL_PORT="${PANEL_PORT:-8080}"
+
+# Runtime fixado. O mesmo par versão/checksum fica em deploy/runtime.lock e é
+# revalidado por bin/verify-phase1.php.
+FRANKENPHP_VERSION="${FRANKENPHP_VERSION:-v1.14.1}"
+FRANKENPHP_SHA256_X86_64="${FRANKENPHP_SHA256_X86_64:-8a2823127052d3bc13352fb6a6f3440cf700515d880c1a7e103743e90a716948}"
+FRANKENPHP_SHA256_AARCH64="${FRANKENPHP_SHA256_AARCH64:-b1f99abf2971bdf0d1f9d36ec9ad986dbbe07aee3111c98fc0c19c625ad7b536}"
+FRANKENPHP_PHP_MIN_ID=80600
+FRANKENPHP_PHP_MAX_ID=90000
+
+FRANKENPHP_BINARY="/usr/local/bin/tinypanel-frankenphp"
+REQUIRED_EXTENSIONS="pdo pdo_sqlite openssl curl mbstring json"
+
+log() {
+    printf '==> %s\n' "$*"
+}
+
+warn() {
+    printf 'Aviso: %s\n' "$*" >&2
+}
+
+die() {
+    printf 'Erro: %s\n' "$*" >&2
+    exit 1
+}
+
+require_root() {
+    if [[ "$(id -u)" -ne 0 ]]; then
+        die "execute com sudo -E bash"
+    fi
+}
+
+validate_port() {
+    if [[ ! "$PANEL_PORT" =~ ^[0-9]+$ ]] || (( 10#$PANEL_PORT < 1 || 10#$PANEL_PORT > 65535 )); then
+        die "PANEL_PORT inválida: ${PANEL_PORT}"
+    fi
+}
+
+detect_os() {
+    if [[ ! -r /etc/os-release ]]; then
+        die "não foi possível detectar o sistema operacional"
+    fi
+
+    # shellcheck disable=SC1091
+    source /etc/os-release
+
+    if [[ "$ID" != "ubuntu" && "$ID" != "debian" ]]; then
+        die "distribuição não suportada: ${PRETTY_NAME:-$ID}"
+    fi
+
+    if [[ "$ID" == "ubuntu" && "$VERSION_ID" != "22.04" && "$VERSION_ID" != "24.04" ]]; then
+        die "Ubuntu suportado: 22.04 ou 24.04 (detectado ${VERSION_ID})"
+    fi
+
+    if [[ "$ID" == "debian" && "$VERSION_ID" != "12" ]]; then
+        die "Debian suportado: 12 (detectado ${VERSION_ID})"
+    fi
+}
+
+install_packages() {
+    log "instalando dependências do sistema"
+
+    export DEBIAN_FRONTEND=noninteractive
+
+    apt-get update
+    apt-get install -y \
+        ca-certificates curl git sqlite3 ufw tar rsync cron util-linux iproute2 \
+        unzip openssh-client
+
+    if ! command -v docker >/dev/null 2>&1; then
+        apt-get install -y docker.io
+    fi
+
+    if ! docker compose version >/dev/null 2>&1; then
+        apt-get install -y docker-compose-plugin || true
+    fi
+}
+
+ensure_user() {
+    if ! getent group "$PANEL_USER" >/dev/null; then
+        groupadd --system "$PANEL_USER"
+    fi
+
+    if ! id "$PANEL_USER" >/dev/null 2>&1; then
+        useradd --system --gid "$PANEL_USER" --home-dir "$PANEL_DIR" --shell /usr/sbin/nologin "$PANEL_USER"
+    fi
+
+    if getent group docker >/dev/null; then
+        usermod -aG docker "$PANEL_USER"
+    fi
+}
+
+ensure_directories() {
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/data"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/public"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/public/assets"
+    install -d -m 0750 -o root -g "$PANEL_USER" "$PANEL_CONFIG_DIR"
+
+    # O Caddy guarda certificados e chaves neste diretório; ele precisa ser
+    # gravável para o perfil por domínio (emissão ACME).
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR/caddy"
+}
+
+set_panel_permissions() {
+    chown -R "$PANEL_USER:$PANEL_USER" "$PANEL_DIR"
+    chmod 0750 "$PANEL_DIR" "$PANEL_DIR/data" "$PANEL_DIR/public" "$PANEL_DIR/public/assets"
+}
+
+ensure_secret_key() {
+    local key_path="$PANEL_CONFIG_DIR/env.key"
+
+    if [[ ! -e "$key_path" ]]; then
+        local temporary
+        temporary="$(mktemp)"
+        head -c 32 /dev/urandom > "$temporary"
+
+        if [[ "$(wc -c < "$temporary")" -ne 32 ]]; then
+            rm -f "$temporary"
+            die "não foi possível gerar a chave de ambiente"
+        fi
+
+        install -m 0600 -o "$PANEL_USER" -g "$PANEL_USER" "$temporary" "$key_path"
+        rm -f "$temporary"
+    else
+        [[ -f "$key_path" && ! -L "$key_path" ]] || die "caminho da chave de ambiente inválido"
+        [[ "$(wc -c < "$key_path")" -eq 32 ]] || die "chave de ambiente existente tem tamanho inválido"
+        chown "$PANEL_USER:$PANEL_USER" "$key_path"
+        chmod 0600 "$key_path"
+    fi
+}
+
+download_panel() {
+    local work_dir archive archive_name url extract_dir
+    work_dir="$(mktemp -d)"
+
+    if [[ "$PANEL_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        archive_name="tinypanel-${PANEL_REF}.tar.gz"
+        url="https://github.com/${PANEL_REPO}/releases/download/${PANEL_REF}"
+        archive="$work_dir/$archive_name"
+
+        if ! curl -fsSL --retry 3 --retry-delay 2 "$url/$archive_name" -o "$archive"; then
+            rm -rf "$work_dir"
+            die "não foi possível baixar o artefato do release ${PANEL_REF}"
+        fi
+
+        if ! curl -fsSL --retry 3 --retry-delay 2 "$url/SHA256SUMS" -o "$work_dir/SHA256SUMS"; then
+            rm -rf "$work_dir"
+            die "não foi possível baixar o checksum do release ${PANEL_REF}"
+        fi
+
+        local expected actual
+        expected="$(awk -v name="$archive_name" '$2 == name { print $1; found = 1 } END { if (!found) exit 1 }' "$work_dir/SHA256SUMS")" || {
+            rm -rf "$work_dir"
+            die "checksum ausente para ${archive_name}"
+        }
+
+        [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || {
+            rm -rf "$work_dir"
+            die "checksum inválido para ${archive_name}"
+        }
+
+        actual="$(sha256sum "$archive" | awk '{print $1}')"
+
+        [[ "$actual" == "$expected" ]] || {
+            rm -rf "$work_dir"
+            die "checksum inválido do release (esperado ${expected}, obtido ${actual})"
+        }
+    else
+        archive="$work_dir/source.tar.gz"
+        url="https://github.com/${PANEL_REPO}/archive/${PANEL_REF}.tar.gz"
+
+        if ! curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$archive"; then
+            rm -rf "$work_dir"
+            die "não foi possível baixar o código na referência ${PANEL_REF}"
+        fi
+    fi
+
+    if ! tar -tzf "$archive" >/dev/null 2>&1; then
+        rm -rf "$work_dir"
+        die "arquivo de instalação inválido"
+    fi
+
+    extract_dir="$work_dir/extracted"
+    mkdir -p "$extract_dir"
+
+    if ! tar -xzf "$archive" -C "$extract_dir" --strip-components=1; then
+        rm -rf "$work_dir"
+        die "não foi possível extrair o arquivo de instalação"
+    fi
+
+    if [[ ! -f "$extract_dir/composer.json" ]]; then
+        rm -rf "$work_dir"
+        die "o artefato de ${PANEL_REPO}@${PANEL_REF} não contém composer.json; verifique PANEL_REPO e PANEL_REF"
+    fi
+
+    if command -v rsync >/dev/null 2>&1; then
+        rsync -a --delete \
+            --exclude '.git' --exclude 'docs' --exclude 'data/' --exclude 'prints/' \
+            "$extract_dir/" "$PANEL_DIR/"
+    else
+        cp -a "$extract_dir/." "$PANEL_DIR/"
+    fi
+
+    rm -rf "$work_dir"
+}
+
+load_runtime_lock() {
+    local lock_file="$PANEL_DIR/deploy/runtime.lock"
+
+    if [[ ! -f "$lock_file" ]]; then
+        return 0
+    fi
+
+    local version checksum_x86 checksum_arm php_min
+
+    version="$(awk -F= '$1 == "FRANKENPHP_VERSION" { print $2 }' "$lock_file")"
+    checksum_x86="$(awk -F= '$1 == "FRANKENPHP_SHA256_X86_64" { print $2 }' "$lock_file")"
+    checksum_arm="$(awk -F= '$1 == "FRANKENPHP_SHA256_AARCH64" { print $2 }' "$lock_file")"
+    php_min="$(awk -F= '$1 == "FRANKENPHP_PHP_MIN" { print $2 }' "$lock_file")"
+
+    [[ -n "$version" ]] && FRANKENPHP_VERSION="$version"
+    [[ -n "$checksum_x86" ]] && FRANKENPHP_SHA256_X86_64="$checksum_x86"
+    [[ -n "$checksum_arm" ]] && FRANKENPHP_SHA256_AARCH64="$checksum_arm"
+
+    if [[ "$php_min" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+        FRANKENPHP_PHP_MIN_ID=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 ))
+    fi
+
+    export FRANKENPHP_VERSION FRANKENPHP_SHA256_X86_64 FRANKENPHP_SHA256_AARCH64 FRANKENPHP_PHP_MIN_ID
+}
+
+download_frankenphp() {
+    local arch asset expected
+
+    arch="$(dpkg --print-architecture)"
+
+    case "$arch" in
+        amd64)
+            asset="frankenphp-linux-x86_64"
+            expected="$FRANKENPHP_SHA256_X86_64"
+            ;;
+        arm64)
+            asset="frankenphp-linux-aarch64"
+            expected="$FRANKENPHP_SHA256_AARCH64"
+            ;;
+        *)
+            die "arquitetura não suportada: ${arch}"
+            ;;
+    esac
+
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] \
+        || die "checksum de ${asset} inválido; defina FRANKENPHP_SHA256_X86_64 ou FRANKENPHP_SHA256_AARCH64"
+
+    local temporary url
+    temporary="$(mktemp)"
+    url="https://github.com/php/frankenphp/releases/download/${FRANKENPHP_VERSION}/${asset}"
+
+    log "baixando FrankenPHP ${FRANKENPHP_VERSION} (${asset})"
+
+    if ! curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$temporary"; then
+        rm -f "$temporary"
+        die "não foi possível baixar o FrankenPHP ${FRANKENPHP_VERSION}"
+    fi
+
+    chmod 0755 "$temporary"
+
+    local actual
+    actual="$(sha256sum "$temporary" | awk '{print $1}')"
+
+    if [[ "$actual" != "$expected" ]]; then
+        rm -f "$temporary"
+        die "checksum inválido do FrankenPHP (esperado ${expected}, obtido ${actual}); o artefato pode ter sido substituído"
+    fi
+
+    install -m 0755 -o root -g root "$temporary" "$FRANKENPHP_BINARY"
+    rm -f "$temporary"
+
+    validate_runtime
+}
+
+validate_runtime() {
+    local php_version
+
+    php_version="$("$FRANKENPHP_BINARY" php-cli -r 'echo PHP_VERSION;')" \
+        || die "não foi possível executar o PHP embutido no FrankenPHP"
+
+    if ! "$FRANKENPHP_BINARY" php-cli -r "exit(PHP_VERSION_ID >= ${FRANKENPHP_PHP_MIN_ID} && PHP_VERSION_ID < ${FRANKENPHP_PHP_MAX_ID} ? 0 : 1);"; then
+        die "o binário fixado não embute PHP 8.6 (obtido: ${php_version}); o painel exige PHP >= 8.6 e < 9.0"
+    fi
+
+    local missing=""
+    local extension
+
+    for extension in $REQUIRED_EXTENSIONS; do
+        if ! "$FRANKENPHP_BINARY" php-cli -r "exit(extension_loaded('${extension}') ? 0 : 1);"; then
+            missing="${missing} ${extension}"
+        fi
+    done
+
+    if [[ -n "$missing" ]]; then
+        die "o FrankenPHP ${FRANKENPHP_VERSION} não expõe as extensões obrigatórias:${missing}. Use a imagem dunglas/frankenphp:${FRANKENPHP_VERSION#v}-php8.6 ou um binário com essas extensões."
+    fi
+
+    if ! "$FRANKENPHP_BINARY" php-cli -r 'exit(function_exists("proc_open") ? 0 : 1);'; then
+        die "o FrankenPHP precisa disponibilizar proc_open para o console restrito"
+    fi
+
+    log "runtime validado: FrankenPHP ${FRANKENPHP_VERSION} com PHP ${php_version}"
+}
+
+install_composer_dependencies() {
+    local composer_bin
+
+    composer_bin="$(command -v composer || true)"
+
+    if [[ -z "$composer_bin" ]]; then
+        # O Composer roda com o próprio PHP do FrankenPHP, garantindo a mesma
+        # versão do runtime de produção.
+        composer_bin="$PANEL_DIR/bin/composer.phar"
+
+        if [[ ! -f "$composer_bin" ]]; then
+            curl -fsSL --retry 3 --retry-delay 2 \
+                https://getcomposer.org/download/latest-stable/composer.phar \
+                -o "$composer_bin"
+            chmod 0755 "$composer_bin"
+        fi
+    fi
+
+    set_panel_permissions
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/vendor"
+
+    runuser -u "$PANEL_USER" -- test -w "$PANEL_DIR/vendor" \
+        || die "o usuário ${PANEL_USER} não pode escrever em ${PANEL_DIR}/vendor"
+
+    runuser -u "$PANEL_USER" -- env HOME="$PANEL_DIR" \
+        "$FRANKENPHP_BINARY" php-cli "$composer_bin" \
+        --working-dir="$PANEL_DIR" install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+}
+
+stop_panel_service() {
+    # Uma reinstalação encontra a própria porta ocupada; parar o serviço do
+    # painel antes da checagem mantém o instalador idempotente sem mascarar
+    # conflitos com outros processos.
+    systemctl stop tinypanel.service 2>/dev/null || true
+}
+
+port_in_use() {
+    local port="$1"
+
+    if command -v ss >/dev/null 2>&1; then
+        ss -H -ltn "( sport = :${port} )" 2>/dev/null | grep -q . && return 0
+    fi
+
+    return 1
+}
+
+check_panel_port() {
+    if port_in_use "$PANEL_PORT"; then
+        die "porta ${PANEL_PORT} ocupada por outro processo; o instalador não substitui serviços existentes. Defina PANEL_PORT com outra porta."
+    fi
+}
+
+report_tls_ports() {
+    local port
+
+    for port in 80 443; do
+        if port_in_use "$port"; then
+            warn "porta ${port} já está em uso: o perfil por IP continua ativo e nenhum proxy existente foi alterado. O perfil por domínio (TLS automático) exigirá essa porta livre."
+        fi
+    done
+}
+
+install_environment_file() {
+    local env_file="$PANEL_CONFIG_DIR/env"
+
+    install -m 0640 -o root -g "$PANEL_USER" /dev/null "$env_file"
+
+    {
+        printf 'PANEL_DIR=%s\n' "$PANEL_DIR"
+        printf 'PANEL_CONFIG_DIR=%s\n' "$PANEL_CONFIG_DIR"
+        printf 'PANEL_DATA_DIR=%s\n' "$PANEL_DIR/data"
+        printf 'PANEL_PORT=%s\n' "$PANEL_PORT"
+        printf 'SERVER_NAME=:%s\n' "$PANEL_PORT"
+        printf 'SERVER_ROOT=%s\n' "$PANEL_DIR/public"
+        printf 'XDG_DATA_HOME=%s\n' "$PANEL_STATE_DIR"
+        printf 'XDG_CONFIG_HOME=%s\n' "$PANEL_STATE_DIR"
+    } > "$env_file"
+
+    chmod 0640 "$env_file"
+    chown root:"$PANEL_USER" "$env_file"
+}
+
+install_config() {
+    log "instalando configuração do serviço"
+
+    install -m 0640 -o root -g "$PANEL_USER" \
+        "$PANEL_DIR/config/Caddyfile" "$PANEL_CONFIG_DIR/Caddyfile"
+
+    local service_file
+    service_file="$(mktemp)"
+
+    sed -e "s|/opt/tinypanel|${PANEL_DIR}|g" -e "s|/var/lib/tinypanel|${PANEL_STATE_DIR}|g" \
+        "$PANEL_DIR/config/systemd/tinypanel.service" > "$service_file"
+
+    install -m 0644 -o root -g root "$service_file" /etc/systemd/system/tinypanel.service
+    rm -f "$service_file"
+
+    install_environment_file
+}
+
+install_wrapper() {
+    log "instalando wrapper privilegiado"
+
+    install -m 0750 -o root -g root \
+        "$PANEL_DIR/bin/panel-wrapper.sh" /usr/local/bin/panel-wrapper
+
+    printf '%s\n' "${PANEL_USER} ALL=(root) NOPASSWD: /usr/local/bin/panel-wrapper *" > /etc/sudoers.d/panel-wrapper
+    chmod 0440 /etc/sudoers.d/panel-wrapper
+    visudo -cf /etc/sudoers.d/panel-wrapper >/dev/null \
+        || die "a configuração de sudoers é inválida"
+}
+
+configure_firewall() {
+    if ! command -v ufw >/dev/null 2>&1; then
+        return 0
+    fi
+
+    if ufw status 2>/dev/null | grep -q '^Status: active'; then
+        if ufw allow "${PANEL_PORT}/tcp" >/dev/null 2>&1; then
+            log "UFW: porta ${PANEL_PORT}/tcp liberada"
+        else
+            warn "não foi possível liberar a porta ${PANEL_PORT}/tcp no UFW"
+        fi
+    else
+        warn "UFW inativo: a porta ${PANEL_PORT}/tcp permanece bloqueada até a ativação do firewall"
+    fi
+}
+
+detect_public_ip() {
+    local ip=""
+
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')" || true
+
+    printf '%s\n' "$ip"
+}
+
+detect_local_addresses() {
+    ip -4 -o addr show scope global 2>/dev/null \
+        | awk '{ split($4, address, "/"); print address[1] }' \
+        | sort -u
+}
+
+wait_for_panel() {
+    local url="http://127.0.0.1:${PANEL_PORT}/health"
+    local attempts=30
+
+    while (( attempts > 0 )); do
+        if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
+            return 0
+        fi
+
+        sleep 1
+        attempts=$(( attempts - 1 ))
+    done
+
+    printf 'Erro: o painel não respondeu em %s.\n' "$url" >&2
+    systemctl --no-pager --lines=80 status tinypanel.service >&2 || true
+    journalctl -u tinypanel.service -n 80 --no-pager >&2 || true
+
+    return 1
+}
+
+main() {
+    require_root
+    validate_port
+    detect_os
+
+    install_packages
+    ensure_user
+    ensure_directories
+    ensure_secret_key
+    download_panel
+    load_runtime_lock
+    set_panel_permissions
+    download_frankenphp
+    install_composer_dependencies
+    stop_panel_service
+    check_panel_port
+    report_tls_ports
+    install_config
+    install_wrapper
+    configure_firewall
+
+    systemctl daemon-reload
+    systemctl enable --now tinypanel.service
+    wait_for_panel
+
+    local public_ip local_addresses
+    public_ip="$(detect_public_ip)"
+    local_addresses="$(detect_local_addresses)"
+
+    printf '\n'
+    log "TinyPanel instalado em ${PANEL_DIR}"
+    printf 'Perfil de exposição: IP (sem TLS) — porta %s\n' "$PANEL_PORT"
+    printf 'Acesso local:   http://127.0.0.1:%s\n' "$PANEL_PORT"
+
+    if [[ -n "$public_ip" ]]; then
+        printf 'Acesso público: http://%s:%s\n' "$public_ip" "$PANEL_PORT"
+    fi
+
+    if [[ -n "$local_addresses" ]]; then
+        printf 'Endereços locais: %s\n' "$(printf '%s' "$local_addresses" | paste -sd, -)"
+    fi
+
+    printf '\n'
+    warn "o acesso por IP trafega em texto claro; o painel sugere restringir a origem ao seu IP"
+    printf 'Para publicar em um domínio com TLS, cadastre o domínio em "Domínios → Domínios personalizados".\n'
+}
+
+main "$@"

@@ -1,0 +1,36 @@
+[Unit]
+Description=TinyPanel — painel administrativo da VPS (FrankenPHP Worker)
+Documentation=https://github.com/edsongalvao/painel
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=panel-user
+Group=panel-user
+WorkingDirectory=/opt/tinypanel
+EnvironmentFile=-/etc/tinypanel/env
+ExecStart=/usr/local/bin/tinypanel-frankenphp run --config /etc/tinypanel/Caddyfile
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# O painel chama o wrapper privilegiado via sudo; NoNewPrivileges fica
+# desligado de propósito para que o wrapper funcione.
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+ReadWritePaths=/opt/tinypanel/data /etc/tinypanel /var/lib/tinypanel
+ReadOnlyPaths=/opt/tinypanel
+
+[Install]
+WantedBy=multi-user.target

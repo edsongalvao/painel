@@ -9,32 +9,39 @@
 
 ## Fase 1 — Estrutura e runtime
 
-- [ ] Criar estrutura de diretórios do projeto
-- [ ] Configurar PHP `^8.6` com `declare(strict_types=1);`
-- [ ] Configurar PSR-4 no namespace `Panel`
-- [ ] Criar front controller compatível com Worker mode
-- [ ] Isolar estado por requisição no worker
-- [ ] Criar configuração Caddy/FrankenPHP fora do webroot
-- [ ] Separar o arquivo Caddy gerenciado pelo painel do Caddy de host
-- [ ] Criar unidade `systemd/tinypanel.service`
-- [ ] Criar usuário `panel-user`
-- [ ] Criar diretórios protegidos para banco, chave e configuração
-- [ ] Criar `deploy/install.sh`
-- [ ] Tornar `deploy/install.sh` idempotente
+- [x] Criar estrutura de diretórios do projeto
+- [x] Configurar PHP `^8.6` com `declare(strict_types=1);`
+- [x] Configurar PSR-4 no namespace `Panel`
+- [x] Criar front controller compatível com Worker mode
+- [x] Isolar estado por requisição no worker
+- [x] Criar configuração Caddy/FrankenPHP fora do webroot
+- [x] Separar o arquivo Caddy gerenciado pelo painel do Caddy de host
+- [x] Criar unidade `systemd/tinypanel.service`
+- [x] Criar usuário `panel-user`
+- [x] Criar diretórios protegidos para banco, chave e configuração
+- [x] Criar `deploy/install.sh`
+- [x] Tornar `deploy/install.sh` idempotente
 - [ ] Validar Ubuntu 22.04
 - [ ] Validar Ubuntu 24.04
 - [ ] Validar Debian 12
 - [ ] Validar PHP 8.6 (mínimo), PHP do binário fixado e extensões obrigatórias
 - [ ] Validar Docker e Docker Compose Plugin
-- [ ] Fixar versão do FrankenPHP no release
-- [ ] Validar checksum do runtime
+- [x] Fixar versão do FrankenPHP no release
+- [x] Validar checksum do runtime
 - [ ] Empacotar assets no binário/release
-- [ ] Documentar rollback do release
+- [x] Documentar rollback do release
 - [ ] Conferir a inicialização sem PHP-FPM
-- [ ] Publicar o painel por IP com porta configurável (padrão 8080)
-- [ ] Detectar IP público e interfaces locais durante a instalação
-- [ ] Exibir a URL de acesso ao final da instalação
-- [ ] Tratar a porta 80/443 ocupada como conflito, sem sobrescrever configuração existente
+- [x] Publicar o painel por IP com porta configurável (padrão 8080)
+- [x] Detectar IP público e interfaces locais durante a instalação
+- [x] Exibir a URL de acesso ao final da instalação
+- [x] Tratar a porta 80/443 ocupada como conflito, sem sobrescrever configuração existente
+- [x] Criar verificador `bin/verify-phase1.php`
+- [x] Criar teste de fumaça `tests/smoke.php`
+- [x] Publicar o `README.md` com instalação, estrutura e riscos
+
+Itens concluídos nesta fase, verificados localmente: `php -l` em 10 arquivos PHP, `bash -n` em `deploy/install.sh` e `bin/panel-wrapper.sh`, `bin/verify-phase1.php` com 40 verificações e 0 falhas, `tests/smoke.php` com 13 verificações e 0 falhas, e o front controller exercitado sobre HTTP (`/health` 200, `/` 200, rota inexistente 404).
+
+Itens que dependem de um host Linux real e continuam pendentes: validação nas três distribuições, execução do FrankenPHP fixado com PHP 8.6 e suas extensões, validação do Docker e do Compose Plugin, inicialização da unidade `systemd` sem PHP-FPM e empacotamento dos assets compilados (depende da Fase 3).
 
 ## Fase 2 — Sessão, RBAC e auditoria
 

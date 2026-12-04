@@ -1,0 +1,14 @@
+# Runtime fixado do TinyPanel.
+#
+# O instalador (deploy/install.sh) lê este arquivo depois de obter o código do
+# painel e valida o checksum do binário antes de instalá-lo. O mesmo par é
+# verificado por bin/verify-phase1.php.
+#
+# FrankenPHP v1.14.1 embute PHP 8.6 (binário estático, sem dependências de
+# libc do host).
+
+FRANKENPHP_VERSION=v1.14.1
+FRANKENPHP_SHA256_X86_64=8a2823127052d3bc13352fb6a6f3440cf700515d880c1a7e103743e90a716948
+FRANKENPHP_SHA256_AARCH64=b1f99abf2971bdf0d1f9d36ec9ad986dbbe07aee3111c98fc0c19c625ad7b536
+FRANKENPHP_PHP_MIN=8.6
+FRANKENPHP_PHP_MAX=9.0

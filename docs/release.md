@@ -13,7 +13,13 @@ O verificador cobre a sintaxe PHP e Shell, valida o manifesto Composer, audita d
 Para testar explicitamente uma versão fora do suporte (não válida para release):
 
 ```bash
-PANEL_RELEASE_ALLOW_UNSUPPORTED_PHP=1 bash bin/verify-release.sh
+PANEL_ALLOW_UNSUPPORTED_PHP=1 bash bin/verify-release.sh
+```
+
+O mesmo escape vale para o verificador da Fase 1, que também aceita `PANEL_RELEASE_ALLOW_UNSUPPORTED_PHP`:
+
+```bash
+PANEL_ALLOW_UNSUPPORTED_PHP=1 php bin/verify-phase1.php
 ```
 
 Essa opção não substitui a validação em PHP 8.6 (versão mínima) e no PHP distribuído pelo FrankenPHP fixado para o release. Ubuntu 22.04/24.04, Debian 12, Caddy/FrankenPHP, `visudo`, instalação real, idempotência, emissão de certificado e testes de memória precisam ser verificados em hosts Linux compatíveis; a validação local não os simula.

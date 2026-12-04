@@ -1,0 +1,79 @@
+# Caddyfile gerenciado pelo TinyPanel.
+#
+# Este arquivo é o único que o painel escreve. Ele nunca substitui um Caddy ou
+# Nginx já instalado no host: o painel usa o seu próprio arquivo, definido em
+# /etc/tinypanel/Caddyfile, e apenas este.
+#
+# As variáveis abaixo são resolvidas pelo ambiente do serviço e estão em
+# /etc/tinypanel/env:
+#
+#   SERVER_NAME  endereço de escuta (perfil IP: ":8080"; perfil domínio: "painel.exemplo.com")
+#   SERVER_ROOT  raiz pública do painel
+#   PANEL_DIR    diretório de instalação do painel
+#
+# Trocar o perfil de exposição (IP -> domínio) é editar SERVER_NAME e recarregar
+# o serviço; nenhuma linha deste arquivo precisa mudar.
+
+{
+	admin off
+	skip_install_trust
+
+	servers {
+		trusted_proxies static private_ranges
+		# Necessário para streaming SSE (métricas e logs) sem bloquear o envio.
+		enable_full_duplex
+	}
+
+	frankenphp {
+		php_ini display_errors Off
+		php_ini display_startup_errors Off
+		php_ini html_errors Off
+		php_ini log_errors On
+		php_ini expose_php Off
+		php_ini zend.exception_ignore_args On
+		php_ini post_max_size 64K
+		php_ini file_uploads Off
+		php_ini upload_max_filesize 0
+		php_ini memory_limit 256M
+		php_ini max_execution_time 30
+		php_ini opcache.enable 1
+		php_ini opcache.validate_timestamps 0
+	}
+}
+
+{$SERVER_NAME} {
+	request_body {
+		max_size 64KiB
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Cross-Origin-Opener-Policy same-origin
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; connect-src 'self' ws: wss:; worker-src 'self' blob:"
+	}
+
+	root * {$SERVER_ROOT}
+
+	encode zstd gzip
+
+	php_server {
+		worker {
+			file {$PANEL_DIR}/public/index.php
+			name tinypanel
+		}
+	}
+
+	log {
+		output stderr
+		format filter {
+			wrap console
+			fields {
+				request>uri replace "[REDACTED]"
+			}
+		}
+	}
+}
