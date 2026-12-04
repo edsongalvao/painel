@@ -263,18 +263,18 @@ install_config() {
     console_service_file="$(mktemp)"
 
     sed \
-        -e "s#^:8080 #:${PANEL_PORT} #" \
-        -e "s#/opt/vps-panel#$PANEL_DIR#g" \
+        -e "s|^:8080 |:${PANEL_PORT} |" \
+        -e "s|/opt/vps-panel|$PANEL_DIR|g" \
         "$PANEL_DIR/config/Caddyfile" > "$caddyfile"
 
     sed \
-        -e "s#^WorkingDirectory=/opt/vps-panel$#WorkingDirectory=$PANEL_DIR#" \
-        -e "s#^ReadWritePaths=/opt/vps-panel/data#ReadWritePaths=$PANEL_DIR/data#" \
+        -e "s|^WorkingDirectory=/opt/vps-panel$|WorkingDirectory=$PANEL_DIR|" \
+        -e "s|^ReadWritePaths=/opt/vps-panel/data|ReadWritePaths=$PANEL_DIR/data|" \
         "$PANEL_DIR/config/systemd/vps-panel.service" > "$service_file"
 
     sed \
-        -e "s#^WorkingDirectory=/opt/vps-panel$#WorkingDirectory=$PANEL_DIR#" \
-        -e "s#/opt/vps-panel#$PANEL_DIR#g" \
+        -e "s|^WorkingDirectory=/opt/vps-panel$|WorkingDirectory=$PANEL_DIR|" \
+        -e "s|/opt/vps-panel|$PANEL_DIR|g" \
         "$PANEL_DIR/config/systemd/vps-panel-console.service" > "$console_service_file"
 
     install -m 0640 -o root -g "$PANEL_USER" "$caddyfile" "$PANEL_CONFIG_DIR/Caddyfile"
