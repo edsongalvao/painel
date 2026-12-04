@@ -154,15 +154,17 @@ $healthPayload = json_decode($health->body(), true);
 $check('GET /health responde 200', $health->status() === 200);
 $check('GET /health devolve JSON válido', is_array($healthPayload));
 $check('GET /health reporta status ok', ($healthPayload['status'] ?? null) === 'ok');
-$check('GET /health reporta a versão do PHP', ($healthPayload['php'] ?? null) === PHP_VERSION);
-$check(
-    'GET /health identifica o runtime',
-    in_array($healthPayload['runtime'] ?? '', ['frankenphp-worker', 'frankenphp-classic'], true)
-);
+$check('GET /health não expõe detalhes do runtime', !isset($healthPayload['php']));
+
+$protected = $application->handle(Request::fromArray('GET', '/api/status'));
+$check('rota protegida exige sessão', $protected->status() === 401);
 
 $home = $application->handle(Request::fromArray('GET', '/'));
-$check('GET / responde 200', $home->status() === 200);
-$check('GET / devolve HTML', str_contains((string) $home->header('content-type'), 'text/html'));
+$check('GET / redireciona para o login sem sessão', $home->status() === 302);
+$check(
+    'GET / redireciona para /login',
+    (string) $home->header('location') === '/login?next=%2F'
+);
 
 $missing = $application->handle(Request::fromArray('GET', '/rota-inexistente'));
 $check('rota inexistente responde 404', $missing->status() === 404);

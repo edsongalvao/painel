@@ -45,51 +45,57 @@ Itens que dependem de um host Linux real e continuam pendentes: validação nas 
 
 ## Fase 2 — Sessão, RBAC e auditoria
 
-- [ ] Criar migração para `users`
-- [ ] Criar migração para `sessions`
-- [ ] Criar migração para `audit_logs`
-- [ ] Criar setup da conta inicial `admin`
-- [ ] Implementar `password_hash`
-- [ ] Implementar login e logout
+- [x] Criar migração para `users`
+- [x] Criar migração para `sessions`
+- [x] Criar migração para `audit_logs`
+- [x] Criar setup da conta inicial `admin`
+- [x] Implementar `password_hash`
+- [x] Implementar login e logout
 - [ ] Configurar cookie `HttpOnly`
 - [ ] Configurar cookie `SameSite=Lax`
 - [ ] Configurar cookie `Secure` quando HTTPS estiver ativo
-- [ ] Implementar sessão persistida em SQLite
-- [ ] Implementar expiração e revogação de sessão
-- [ ] Implementar roles `admin` e `operator`
-- [ ] Implementar `GateService`
-- [ ] Implementar permissão `telemetry.view`
-- [ ] Implementar permissão `logs.view`
-- [ ] Implementar permissão `app.save`
-- [ ] Implementar permissão `container.control`
-- [ ] Implementar permissão `maintenance.run`
-- [ ] Implementar permissão `exposure.manage`
-- [ ] Implementar reautenticação por senha para ações sensíveis
-- [ ] Implementar validação CSRF com `hash_equals`
-- [ ] Aplicar CSRF em todos os `POST`
-- [ ] Registrar `audit_logs` em mutações
-- [ ] Testar sessão em múltiplas requisições do worker
-- [ ] Testar reinício do worker
-- [ ] Testar 403 do `operator`
-- [ ] Testar 403 sem sessão
+- [x] Implementar sessão persistida em SQLite
+- [x] Implementar expiração e revogação de sessão
+- [x] Implementar roles `admin` e `operator`
+- [x] Implementar `GateService`
+- [x] Implementar permissão `telemetry.view`
+- [x] Implementar permissão `logs.view`
+- [x] Implementar permissão `app.save`
+- [x] Implementar permissão `container.control`
+- [x] Implementar permissão `maintenance.run`
+- [x] Implementar permissão `exposure.manage`
+- [x] Implementar reautenticação por senha para ações sensíveis
+- [x] Implementar validação CSRF com `hash_equals`
+- [x] Aplicar CSRF em todos os `POST`
+- [x] Registrar `audit_logs` em mutações
+- [x] Testar sessão em múltiplas requisições do worker
+- [x] Testar reinício do worker
+- [x] Testar 403 do `operator`
+- [x] Testar 403 sem sessão
+- [x] Criar CLI `bin/panel-cli.php` (`migrate`, `user:create`, `user:list`, `user:password`, `session:revoke`, `audit:list`)
+- [x] Criar testes da fase em `tests/phase2.php`
+
+Concluídos nesta fase, verificados localmente: `php -l` em 22 arquivos PHP, `bash -n` nos scripts, `tests/phase2.php` com 70 verificações e 0 falhas, `tests/smoke.php` com 13 verificações e 0 falhas. O token de sessão é guardado apenas como SHA-256, o banco nunca recebe o token em claro e a senha nunca aparece na auditoria.
 
 ## Fase 3 — Banco SQLite
 
-- [ ] Ativar SQLite WAL mode
-- [ ] Configurar diretório protegido
-- [ ] Configurar permissões 0600 no banco
-- [ ] Configurar prepared statements
-- [ ] Criar tabela `apps`
-- [ ] Criar tabela `databases`
-- [ ] Criar tabela `firewall_rules`
-- [ ] Criar tabela `metric_samples`
-- [ ] Criar tabela `panel_domains`
-- [ ] Criar tabela `settings`
+- [x] Ativar SQLite WAL mode
+- [x] Configurar diretório protegido
+- [x] Configurar permissões 0600 no banco
+- [x] Configurar prepared statements
+- [x] Criar tabela `apps`
+- [x] Criar tabela `databases`
+- [x] Criar tabela `firewall_rules`
+- [x] Criar tabela `metric_samples`
+- [x] Criar tabela `panel_domains`
+- [x] Criar tabela `settings`
 - [ ] Configurar retenção de amostras de 24 horas
 - [ ] Configurar limite de uma amostra por minuto
 - [ ] Testar concorrência de leitura e escrita
-- [ ] Definir timeout e transações curtas
+- [x] Definir timeout e transações curtas
 - [ ] Verificar crescimento do banco durante polling/SSE
+
+A camada de banco e as nove tabelas foram criadas na migração 1 (Fase 2). A retenção de amostras, o limite de uma por minuto, o teste de concorrência e a verificação de crescimento dependem da telemetria e ficam para as fases 5 e 13.
 
 ## Fase 4 — Interface
 

@@ -24,12 +24,15 @@ final class Request
         public readonly array $headers,
         public readonly string $body,
         public readonly array $server,
+        public readonly array $post,
+        public readonly array $cookies,
     ) {
     }
 
     /**
-     * @param array<string, mixed> $server
+     * @param array<string, string> $query
      * @param array<string, string> $headers
+     * @param array<string, mixed>  $server
      */
     public static function fromArray(
         string $method,
@@ -43,9 +46,11 @@ final class Request
             strtoupper($method),
             self::normalisePath($path),
             $query,
-            $headers,
+            array_change_key_case($headers, CASE_LOWER),
             $body,
             $server,
+            self::parsePost($body, $headers),
+            self::parseCookies($headers['cookie'] ?? $headers['Cookie'] ?? ''),
         );
     }
 
@@ -54,21 +59,27 @@ final class Request
         $server = $_SERVER;
         $uri = (string) ($server['REQUEST_URI'] ?? '/');
         $path = parse_url($uri, PHP_URL_PATH);
+        $method = strtoupper((string) ($server['REQUEST_METHOD'] ?? 'GET'));
 
         $body = '';
 
-        if (!in_array(strtoupper((string) ($server['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true)) {
+        if (!in_array($method, ['GET', 'HEAD'], true)) {
             $raw = file_get_contents('php://input');
             $body = $raw === false ? '' : $raw;
         }
 
+        $headers = self::extractHeaders($server);
+        $post = self::parsePost($body, $headers);
+
         return new self(
-            strtoupper((string) ($server['REQUEST_METHOD'] ?? 'GET')),
+            $method,
             self::normalisePath(is_string($path) ? $path : '/'),
             self::stringMap($_GET),
-            self::extractHeaders($server),
+            $headers,
             $body,
             $server,
+            $post,
+            self::parseCookies($headers['cookie'] ?? ''),
         );
     }
 
@@ -82,6 +93,18 @@ final class Request
         $value = $this->query[$name] ?? null;
 
         return $value === null ? $default : $value;
+    }
+
+    public function post(string $name, ?string $default = null): ?string
+    {
+        $value = $this->post[$name] ?? null;
+
+        return $value === null ? $default : $value;
+    }
+
+    public function cookie(string $name): ?string
+    {
+        return $this->cookies[$name] ?? null;
     }
 
     public function isSecure(): bool
@@ -124,6 +147,11 @@ final class Request
         return filter_var($remote, FILTER_VALIDATE_IP) !== false ? $remote : '0.0.0.0';
     }
 
+    public function isLoopback(): bool
+    {
+        return in_array($this->clientIp(), ['127.0.0.1', '::1'], true);
+    }
+
     private static function normalisePath(string $path): string
     {
         $decoded = rawurldecode($path);
@@ -158,6 +186,54 @@ final class Request
         }
 
         return $headers;
+    }
+
+    /**
+     * @param array<string, string> $headers
+     *
+     * @return array<string, string>
+     */
+    private static function parsePost(string $body, array $headers): array
+    {
+        if ($body === '') {
+            /** @var array<array-key, mixed> $post */
+            $post = $_POST;
+
+            return self::stringMap($post);
+        }
+
+        $contentType = strtolower($headers['content-type'] ?? '');
+
+        if (!str_contains($contentType, 'application/x-www-form-urlencoded')) {
+            return [];
+        }
+
+        $parsed = [];
+        parse_str($body, $parsed);
+
+        /** @var array<array-key, mixed> $parsed */
+        return self::stringMap($parsed);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function parseCookies(string $header): array
+    {
+        $cookies = [];
+
+        foreach (explode(';', $header) as $pair) {
+            $pair = trim($pair);
+
+            if ($pair === '' || !str_contains($pair, '=')) {
+                continue;
+            }
+
+            [$name, $value] = explode('=', $pair, 2);
+            $cookies[trim($name)] = urldecode(trim($value));
+        }
+
+        return $cookies;
     }
 
     /**

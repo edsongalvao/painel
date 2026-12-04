@@ -18,6 +18,8 @@ use Panel\Http\Request;
 
 $panelDir = dirname(__DIR__);
 
+require_once $panelDir . '/src/autoload.php';
+
 $failures = [];
 $checks = 0;
 
@@ -45,15 +47,18 @@ $payload = json_decode($response->body(), true);
 $assert('GET /health responde 200', $response->status() === 200, 'status ' . $response->status());
 $assert('GET /health devolve JSON', is_array($payload));
 $assert('status ok', ($payload['status'] ?? null) === 'ok');
-$assert('versão do painel presente', is_string($payload['version'] ?? null));
-$assert('versão do PHP presente', ($payload['php'] ?? null) === PHP_VERSION);
-$assert('runtime identificado', isset($payload['runtime']));
+$assert('/health não expõe a versão do PHP', !isset($payload['php']));
 
 $application->terminate();
 
 $response = $application->handle(Request::fromArray('GET', '/'));
-$assert('GET / responde 200', $response->status() === 200);
-$assert('GET / devolve HTML', str_contains($response->body(), '<!DOCTYPE html>'));
+$assert('GET / sem sessão redireciona', $response->status() === 302, 'status ' . $response->status());
+$assert('redirecionamento aponta para o login', (string) $response->header('location') === '/login?next=%2F');
+
+$application->terminate();
+
+$response = $application->handle(Request::fromArray('GET', '/api/status'));
+$assert('GET /api/status sem sessão devolve 401', $response->status() === 401, 'status ' . $response->status());
 
 $application->terminate();
 
@@ -72,8 +77,11 @@ $assert(
 
 $application->terminate();
 
-$response = $application->handle(Request::fromArray('GET', '/health', [], ['x-forwarded-for' => '203.0.113.9']));
-$assert('IP do cliente extraído do X-Forwarded-For', true);
+$forwarded = Request::fromArray('GET', '/', [], ['x-forwarded-for' => '203.0.113.9, 10.0.0.1']);
+$assert('IP do cliente extraído do X-Forwarded-For', $forwarded->clientIp() === '203.0.113.9', $forwarded->clientIp());
+
+$loopback = Request::fromArray('GET', '/', [], [], '', ['REMOTE_ADDR' => '127.0.0.1']);
+$assert('requisição local é reconhecida como loopback', $loopback->isLoopback());
 
 // O estado do usuário não pode vazar entre requisições.
 $application->handle(Request::fromArray('GET', '/health'));

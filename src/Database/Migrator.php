@@ -1,0 +1,174 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Panel\Database;
+
+/**
+ * Migrações do esquema SQLite.
+ *
+ * A versão aplicada é registrada em PRAGMA user_version. Cada migração é
+ * executada uma única vez, dentro de uma transação, e o número da migração é
+ * sempre maior que a versão anterior.
+ */
+final class Migrator
+{
+    /**
+     * @var array<int, list<string>>
+     */
+    private const MIGRATIONS = [
+        1 => [
+            <<<'SQL'
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('admin', 'operator')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_login_at TEXT
+            )
+            SQL,
+            <<<'SQL'
+            CREATE TABLE sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                token_hash TEXT NOT NULL UNIQUE,
+                csrf_token TEXT NOT NULL,
+                reauth_at TEXT,
+                ip_address TEXT,
+                user_agent TEXT,
+                created_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+            SQL,
+            'CREATE UNIQUE INDEX idx_sessions_token_hash ON sessions (token_hash)',
+            'CREATE INDEX idx_sessions_user ON sessions (user_id)',
+            'CREATE INDEX idx_sessions_expires ON sessions (expires_at)',
+            <<<'SQL'
+            CREATE TABLE audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                action TEXT NOT NULL,
+                target TEXT,
+                ip_address TEXT,
+                details_json TEXT,
+                created_at TEXT NOT NULL
+            )
+            SQL,
+            'CREATE INDEX idx_audit_created ON audit_logs (created_at)',
+            'CREATE INDEX idx_audit_user ON audit_logs (user_id)',
+            <<<'SQL'
+            CREATE TABLE apps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                slug TEXT NOT NULL UNIQUE,
+                domain TEXT,
+                type TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                compose_path TEXT,
+                env_cipher TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            SQL,
+            <<<'SQL'
+            CREATE TABLE databases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                type TEXT NOT NULL,
+                engine_version TEXT,
+                host TEXT NOT NULL DEFAULT 'panel_internal_net',
+                port INTEGER NOT NULL,
+                database_name TEXT NOT NULL,
+                username TEXT NOT NULL,
+                password_cipher TEXT,
+                volume TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            SQL,
+            <<<'SQL'
+            CREATE TABLE firewall_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL CHECK (action IN ('allow', 'deny')),
+                port INTEGER NOT NULL,
+                protocol TEXT NOT NULL DEFAULT 'tcp' CHECK (protocol IN ('tcp', 'udp')),
+                comment TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE (action, port, protocol)
+            )
+            SQL,
+            <<<'SQL'
+            CREATE TABLE metric_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cpu_percent REAL NOT NULL DEFAULT 0,
+                ram_used_mb REAL NOT NULL DEFAULT 0,
+                ram_percent REAL NOT NULL DEFAULT 0,
+                swap_used_mb REAL NOT NULL DEFAULT 0,
+                swap_percent REAL NOT NULL DEFAULT 0,
+                disk_used_gb REAL NOT NULL DEFAULT 0,
+                disk_percent REAL NOT NULL DEFAULT 0,
+                load1 REAL NOT NULL DEFAULT 0,
+                load5 REAL NOT NULL DEFAULT 0,
+                load15 REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            SQL,
+            'CREATE INDEX idx_metric_samples_created ON metric_samples (created_at)',
+            <<<'SQL'
+            CREATE TABLE panel_domains (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL UNIQUE,
+                purpose TEXT NOT NULL DEFAULT 'panel',
+                status TEXT NOT NULL DEFAULT 'pending',
+                cert_expires_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            SQL,
+            <<<'SQL'
+            CREATE TABLE settings (
+                key TEXT PRIMARY KEY,
+                value TEXT,
+                updated_at TEXT NOT NULL
+            )
+            SQL,
+        ],
+    ];
+
+    public function __construct(private readonly Database $database)
+    {
+    }
+
+    public function migrate(): void
+    {
+        $current = $this->database->schemaVersion();
+
+        foreach (self::MIGRATIONS as $version => $statements) {
+            if ($version <= $current) {
+                continue;
+            }
+
+            $this->database->transaction(function () use ($statements, $version): void {
+                foreach ($statements as $statement) {
+                    $this->database->pdo()->exec($statement);
+                }
+
+                // PRAGMA não aceita parâmetros preparados.
+                $this->database->pdo()->exec('PRAGMA user_version = ' . (int) $version);
+            });
+        }
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function availableVersions(): array
+    {
+        return array_keys(self::MIGRATIONS);
+    }
+}

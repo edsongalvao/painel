@@ -44,12 +44,34 @@ A instalação publica o painel no **perfil por IP**, sem depender de DNS ou de 
 http://<ip-publico>:8080
 ```
 
-O instalador imprime a URL ao final. Esse acesso trafega em texto claro — o painel mantém o aviso visível e oferece **restringir a origem ao seu IP** (regra UFW) e o **perfil por domínio**, com verificação de DNS e emissão automática de TLS, em `Domínios → Domínios personalizados`.
+O instalador imprime a URL e as credenciais administrativas ao final — a senha é gerada na instalação e exibida **uma única vez**. O painel exige sessão válida em todas as rotas, exceto `/health` (usado pelo instalador para verificar a prontidão).
+
+Esse acesso trafega em texto claro — o painel mantém o aviso visível e oferece **restringir a origem ao seu IP** (regra UFW) e o **perfil por domínio**, com verificação de DNS e emissão automática de TLS, em `Domínios → Domínios personalizados`.
+
+### Contas e sessão
+
+| Papel | Permissões |
+| :--- | :--- |
+| `admin` | todas, incluindo `exposure.manage`, `users.manage`, `firewall.manage`, `ssh.manage` e `console.access` |
+| `operator` | `telemetry.view`, `logs.view`, `app.save`, `container.control`, `maintenance.run` |
+
+A sessão dura 12 horas e expira após 2 horas sem atividade. Ações sensíveis exigem **reautenticação por senha**, válida por 15 minutos.
+
+### CLI
+
+```bash
+php bin/panel-cli.php user:create --email=admin@exemplo.com --name=Administrador
+php bin/panel-cli.php user:list
+php bin/panel-cli.php user:password --email=admin@exemplo.com
+php bin/panel-cli.php session:revoke --email=admin@exemplo.com
+php bin/panel-cli.php audit:list --limit=25
+php bin/panel-cli.php migrate
+```
 
 ## Estrutura
 
 ```text
-bin/          scripts de linha de comando e wrapper privilegiado
+bin/          scripts de linha de comando, CLI e wrapper privilegiado
 config/       Caddyfile gerenciado e unidades systemd
 deploy/       instalador e runtime fixado
 docs/         PRD, plano, checklist e referência de layout
@@ -69,6 +91,7 @@ Verificações:
 
 ```bash
 php tests/smoke.php          # 13 verificações do ciclo de requisição
+php tests/phase2.php         # 70 verificações de sessão, RBAC, CSRF e auditoria
 php bin/verify-phase1.php    # 40 verificações de estrutura e runtime
 bash -n deploy/install.sh    # sintaxe do instalador
 ```

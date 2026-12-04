@@ -6,34 +6,59 @@ namespace Panel\Http;
 
 /**
  * Roteador HTTP com padrões no formato /apps/{id}.
+ *
+ * Cada rota carrega a permissão exigida. O roteador não conhece a camada de
+ * segurança: o filtro recebido em dispatch() decide, e pode devolver uma
+ * resposta de bloqueio antes do handler rodar.
  */
 final class Router
 {
     /**
-     * @var array<string, array<int, array{pattern: string, handler: callable}>>
+     * @var array<string, array<int, array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool}>>
      */
     private array $routes = [];
 
     /** @var array<string, array{regex: string, names: list<string>}> */
     private array $compiled = [];
 
-    public function get(string $pattern, callable $handler): void
-    {
-        $this->add('GET', $pattern, $handler);
+    public function get(
+        string $pattern,
+        callable $handler,
+        ?string $permission = null,
+        bool $requiresAuth = false,
+    ): void {
+        $this->add('GET', $pattern, $handler, $permission, $requiresAuth);
     }
 
-    public function post(string $pattern, callable $handler): void
-    {
-        $this->add('POST', $pattern, $handler);
+    public function post(
+        string $pattern,
+        callable $handler,
+        ?string $permission = null,
+        bool $requiresAuth = false,
+    ): void {
+        $this->add('POST', $pattern, $handler, $permission, $requiresAuth);
     }
 
-    public function add(string $method, string $pattern, callable $handler): void
-    {
+    public function add(
+        string $method,
+        string $pattern,
+        callable $handler,
+        ?string $permission = null,
+        bool $requiresAuth = false,
+    ): void {
         $method = strtoupper($method);
-        $this->routes[$method][] = ['pattern' => $pattern, 'handler' => $handler];
+        $this->routes[$method][] = [
+            'pattern' => $pattern,
+            'handler' => $handler,
+            'permission' => $permission,
+            'requiresAuth' => $requiresAuth,
+        ];
     }
 
-    public function dispatch(Request $request): Response
+    /**
+     * @param callable(array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool}, Request): ?Response|null $before
+     */
+    public function dispatch(Request $request, ?callable $before = null): Response
     {
         $path = $request->path;
         $allowed = [];
@@ -43,6 +68,14 @@ final class Router
 
             if (preg_match($regex, $path, $matches) !== 1) {
                 continue;
+            }
+
+            if ($before !== null) {
+                $denied = $before($route, $request);
+
+                if ($denied instanceof Response) {
+                    return $denied;
+                }
             }
 
             $parameters = [];

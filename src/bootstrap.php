@@ -19,7 +19,6 @@ use Panel\System\Application;
 const MINIMUM_PHP_VERSION_ID = 80600;
 
 $panelDir = dirname(__DIR__);
-$autoload = $panelDir . '/vendor/autoload.php';
 
 $allowUnsupportedPhp = in_array(
     getenv('PANEL_ALLOW_UNSUPPORTED_PHP'),
@@ -38,23 +37,6 @@ if (PHP_VERSION_ID < MINIMUM_PHP_VERSION_ID && !$allowUnsupportedPhp) {
     ));
 }
 
-if (is_file($autoload)) {
-    require_once $autoload;
-} else {
-    // Fallback PSR-4 para ambientes sem "composer install" (desenvolvimento e
-    // emergências). O instalador garante que vendor/ existe em produção.
-    spl_autoload_register(static function (string $class): void {
-        if (!str_starts_with($class, 'Panel\\')) {
-            return;
-        }
-
-        $relative = str_replace('\\', '/', substr($class, strlen('Panel\\')));
-        $file = __DIR__ . '/' . $relative . '.php';
-
-        if (is_file($file)) {
-            require_once $file;
-        }
-    });
-}
+require_once __DIR__ . '/autoload.php';
 
 return Application::create($panelDir);

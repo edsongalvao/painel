@@ -365,6 +365,39 @@ install_composer_dependencies() {
         --working-dir="$PANEL_DIR" install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 }
 
+create_initial_admin() {
+    local email name output
+
+    email="${PANEL_ADMIN_EMAIL:-}"
+
+    if [[ -z "$email" ]]; then
+        local short_host
+        short_host="$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)"
+        short_host="${short_host%%.*}"
+        email="admin@${short_host}"
+    fi
+
+    name="${PANEL_ADMIN_NAME:-Administrador}"
+
+    if [[ -n "$(runuser -u "$PANEL_USER" -- env HOME="$PANEL_DIR" PANEL_DATA_DIR="$PANEL_DIR/data" \
+        "$FRANKENPHP_BINARY" php-cli "$PANEL_DIR/bin/panel-cli.php" user:list)" ]]; then
+        log "usuários já existentes: a conta administrativa foi preservada"
+        return 0
+    fi
+
+    output="$(runuser -u "$PANEL_USER" -- env HOME="$PANEL_DIR" PANEL_DATA_DIR="$PANEL_DIR/data" \
+        "$FRANKENPHP_BINARY" php-cli "$PANEL_DIR/bin/panel-cli.php" user:create \
+        --email="$email" --name="$name" --role=admin)" || die "não foi possível criar a conta administrativa"
+
+    printf '%s\n' "$output"
+
+    ADMIN_EMAIL="$email"
+    ADMIN_PASSWORD="$(printf '%s\n' "$output" | awk -F': ' '/^Senha gerada: / { print $2 }')"
+
+    # O banco e seus arquivos auxiliares ficam restritos ao usuário do painel.
+    chmod 0600 "$PANEL_DIR/data"/panel.sqlite* 2>/dev/null || true
+}
+
 stop_panel_service() {
     # Uma reinstalação encontra a própria porta ocupada; parar o serviço do
     # painel antes da checagem mantém o instalador idempotente sem mascarar
@@ -512,6 +545,7 @@ main() {
     set_panel_permissions
     download_frankenphp
     install_composer_dependencies
+    create_initial_admin
     stop_panel_service
     check_panel_port
     report_tls_ports
@@ -538,6 +572,17 @@ main() {
 
     if [[ -n "$local_addresses" ]]; then
         printf 'Endereços locais: %s\n' "$(printf '%s' "$local_addresses" | paste -sd, -)"
+    fi
+
+    if [[ -n "${ADMIN_EMAIL:-}" ]]; then
+        printf '\n'
+        printf 'Acesso administrativo:\n'
+        printf '  E-mail: %s\n' "$ADMIN_EMAIL"
+
+        if [[ -n "${ADMIN_PASSWORD:-}" ]]; then
+            printf '  Senha:  %s\n' "$ADMIN_PASSWORD"
+            printf '  (exibida uma única vez — troque-a no primeiro acesso)\n'
+        fi
     fi
 
     printf '\n'

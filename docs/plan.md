@@ -363,6 +363,7 @@ O release do painel deve fixar uma versão FrankenPHP compatível com PHP `^8.6`
 ```text
 deploy/
   install.sh
+  runtime.lock
 public/
   assets/
   index.php
@@ -374,6 +375,7 @@ src/
   Docker/
   Exposure/
   Firewall/
+  Http/
   Logs/
   Maintenance/
   Metrics/
@@ -382,9 +384,13 @@ src/
   Ssh/
   System/
   Telemetry/
+  autoload.php
+  bootstrap.php
 bin/
   maintenance-cli.php
+  panel-cli.php
   panel-wrapper.sh
+  verify-phase1.php
 config/
   Caddyfile
   frankenphp-worker.php
@@ -396,9 +402,13 @@ docs/
   plan.md
   todo.md
 tests/
+  smoke.php
+  phase2.php
 ```
 
 O módulo `src/Exposure/` concentra a lógica de exposição: detecção de IP público, perfis de exposição, verificação de DNS, ciclo de vida de domínios e geração do site block no arquivo Caddy gerenciado.
+
+O módulo `src/Http/` traz o núcleo de transporte (Request, Response, Router e View). O `src/System/Application.php` monta o contêiner por processo, resolve a sessão do cookie e aplica o filtro de permissão e CSRF antes de cada handler.
 
 ---
 
