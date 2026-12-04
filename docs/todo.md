@@ -87,6 +87,11 @@
 ## Fase 4 — Interface
 
 - [ ] Criar shell inspirado em Runway
+- [ ] Implementar tokens de cor, tipografia, raio e movimento conforme `docs/ui-reference.md`
+- [ ] Implementar sidebar com marca, contexto do host, pill de status e grupos colapsáveis
+- [ ] Implementar card de usuário no rodapé da sidebar
+- [ ] Implementar topbar com breadcrumb e ação de suporte
+- [ ] Implementar padrão de drill-down por recurso (seletor + abas)
 - [ ] Implementar layout responsivo
 - [ ] Implementar alternância claro/escuro
 - [ ] Compilar Tailwind CSS no release
@@ -102,7 +107,14 @@
 - [ ] Criar estados de sucesso
 - [ ] Criar estados de erro
 - [ ] Criar estados vazios
-- [ ] Criar seção `Domínios` com lista, busca, status e ações
+- [ ] Criar toolbar de lista com busca, filtros, refresh e ação primária
+- [ ] Criar tabela com ordenação, ações por linha e paginação
+- [ ] Criar formulário de dois campos por linha com campo somente leitura copiável
+- [ ] Criar chips de seleção com contador, pills de status e badge de contagem
+- [ ] Criar painel de detalhe com pares rótulo/valor e valores copiáveis
+- [ ] Criar faixa informativa e card de zona de perigo
+- [ ] Criar cabeçalho de recurso com avatar, status, ações e metadados
+- [ ] Criar seção `Domínios` com o bloco do domínio do painel, subdomínios e domínios personalizados
 - [ ] Criar estado vazio de "Nenhum domínio personalizado"
 - [ ] Garantir funcionamento sem Node.js no host
 - [ ] Garantir assets sem CDN obrigatória
@@ -234,6 +246,10 @@
 ## Fase 11 — Exposição por IP e domínio gerenciado
 
 - [ ] Publicar o painel por IP com porta configurável (padrão 8080)
+- [ ] Implementar o bloco "Domínio do painel" na seção `Domínios` (IP público, URL de acesso, estado do certificado)
+- [ ] Implementar wizard de cadastro de domínio com verificação de propagação em tempo real
+- [ ] Exibir aviso permanente de tráfego em texto claro no perfil IP
+- [ ] Substituir o badge de plano por badge de versão do painel e perfil do usuário
 - [ ] Detectar IP público por consulta externa, com fallback para o IP da requisição e interfaces locais
 - [ ] Exibir a URL de acesso atual e o IP público na interface
 - [ ] Exibir aviso permanente de tráfego em texto claro

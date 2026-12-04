@@ -125,11 +125,12 @@ O painel não pode substituir um Caddy, Nginx ou proxy já instalado. Mudanças 
 
 ### Fase 3 — Interface Runway
 
-**Objetivo:** construir o shell administrativo responsivo a partir de docs/template.html.
+**Objetivo:** construir o shell administrativo responsivo a partir de docs/template.html, seguindo o modelo de layout definido em [ui-reference.md](./ui-reference.md).
 
 **Entregáveis**
 
 - Layout dark-first inspirado em Runway
+- Tokens, anatomia do shell e padrões de tela conforme [ui-reference.md](./ui-reference.md)
 - Navegação desktop e mobile
 - Tema claro/escuro
 - Tailwind CSS e DaisyUI compilados no release
@@ -391,6 +392,7 @@ config/
 docs/
   prd.md
   template.html
+  ui-reference.md
   plan.md
   todo.md
 tests/
