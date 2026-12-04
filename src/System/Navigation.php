@@ -12,9 +12,14 @@ use Panel\Security\GateService;
  * A lista de itens é única: o mesmo conjunto alimenta a sidebar, os títulos de
  * página e o cabeçalho. Itens sem permissão para o papel atual não aparecem;
  * itens de fases futuras aparecem desabilitados com o selo correspondente.
+ *
+ * Quando um recurso é aberto, a sidebar troca a lista de seções pelo padrão de
+ * drill-down: link de volta, card-seletor do recurso e as abas dele.
  */
 final class Navigation
 {
+    public const RESOURCE_HOST = 'host';
+
     /**
      * @param list<array{id: string, label: string, href: string, icon: string, permission: ?string, badge: ?string, enabled: bool}> $items
      */
@@ -31,10 +36,10 @@ final class Navigation
         [
             'title' => 'Infraestrutura',
             'items' => [
-                ['id' => 'logs', 'label' => 'Logs', 'href' => '/logs', 'icon' => 'terminal', 'permission' => GateService::PERMISSION_LOGS_VIEW, 'badge' => null, 'enabled' => false],
-                ['id' => 'console', 'label' => 'Console', 'href' => '/console', 'icon' => 'command', 'permission' => GateService::PERMISSION_CONSOLE_ACCESS, 'badge' => null, 'enabled' => false],
-                ['id' => 'metrics', 'label' => 'Métricas', 'href' => '/metrics', 'icon' => 'activity', 'permission' => GateService::PERMISSION_TELEMETRY_VIEW, 'badge' => null, 'enabled' => false],
-                ['id' => 'backups', 'label' => 'Backups', 'href' => '/backups', 'icon' => 'archive', 'permission' => GateService::PERMISSION_MAINTENANCE_RUN, 'badge' => null, 'enabled' => false],
+                ['id' => 'host', 'label' => 'Servidor', 'href' => '/host', 'icon' => 'cpu', 'permission' => GateService::PERMISSION_TELEMETRY_VIEW, 'badge' => null, 'enabled' => true],
+                ['id' => 'logs', 'label' => 'Logs', 'href' => '/host/logs', 'icon' => 'terminal', 'permission' => GateService::PERMISSION_LOGS_VIEW, 'badge' => null, 'enabled' => false],
+                ['id' => 'console', 'label' => 'Console', 'href' => '/host/console', 'icon' => 'command', 'permission' => GateService::PERMISSION_CONSOLE_ACCESS, 'badge' => null, 'enabled' => false],
+                ['id' => 'backups', 'label' => 'Backups', 'href' => '/host/backups', 'icon' => 'archive', 'permission' => GateService::PERMISSION_MAINTENANCE_RUN, 'badge' => null, 'enabled' => false],
                 ['id' => 'firewall', 'label' => 'Firewall', 'href' => '/firewall', 'icon' => 'shield', 'permission' => GateService::PERMISSION_FIREWALL_MANAGE, 'badge' => null, 'enabled' => false],
                 ['id' => 'ssh', 'label' => 'Chaves SSH', 'href' => '/ssh', 'icon' => 'key', 'permission' => GateService::PERMISSION_SSH_MANAGE, 'badge' => null, 'enabled' => false],
             ],
@@ -48,6 +53,22 @@ final class Navigation
                 ['id' => 'exposure', 'label' => 'Exposição', 'href' => '/exposicao', 'icon' => 'server', 'permission' => GateService::PERMISSION_EXPOSURE_MANAGE, 'badge' => null, 'enabled' => true],
             ],
         ],
+    ];
+
+    /**
+     * Abas do recurso host.
+     *
+     * @var list<array{id: string, label: string, href: string, enabled: bool}>
+     */
+    private const HOST_TABS = [
+        ['id' => 'host-overview', 'label' => 'Visão geral', 'href' => '/host', 'enabled' => true],
+        ['id' => 'host-metrics', 'label' => 'Métricas', 'href' => '/host/metricas', 'enabled' => true],
+        ['id' => 'host-services', 'label' => 'Serviços', 'href' => '/host/servicos', 'enabled' => true],
+        ['id' => 'host-logs', 'label' => 'Logs', 'href' => '/host/logs', 'enabled' => false],
+        ['id' => 'host-backups', 'label' => 'Backup', 'href' => '/host/backups', 'enabled' => false],
+        ['id' => 'host-variables', 'label' => 'Variáveis', 'href' => '/host/variaveis', 'enabled' => false],
+        ['id' => 'host-files', 'label' => 'Arquivos', 'href' => '/host/arquivos', 'enabled' => false],
+        ['id' => 'host-settings', 'label' => 'Configurações', 'href' => '/host/configuracoes', 'enabled' => false],
     ];
 
     public function __construct(
@@ -80,6 +101,38 @@ final class Navigation
         }
 
         return $groups;
+    }
+
+    /**
+     * Abas do recurso, filtradas pela permissão do papel.
+     *
+     * @return list<array{id: string, label: string, href: string, enabled: bool}>
+     */
+    public function resourceTabs(string $resource): array
+    {
+        if ($resource !== self::RESOURCE_HOST) {
+            return [];
+        }
+
+        if (!$this->gate->allows($this->role, GateService::PERMISSION_TELEMETRY_VIEW)) {
+            return [];
+        }
+
+        return self::HOST_TABS;
+    }
+
+    /**
+     * @return array{id: string, label: string, href: string, enabled: bool}|null
+     */
+    public function findTab(string $resource, string $id): ?array
+    {
+        foreach ($this->resourceTabs($resource) as $tab) {
+            if ($tab['id'] === $id) {
+                return $tab;
+            }
+        }
+
+        return null;
     }
 
     /**

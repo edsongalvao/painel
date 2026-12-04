@@ -92,6 +92,8 @@ Verificações:
 ```bash
 php tests/smoke.php          # 13 verificações do ciclo de requisição
 php tests/phase2.php         # 70 verificações de sessão, RBAC, CSRF e auditoria
+php tests/phase3.php         # 109 verificações de shell, navegação e assets
+php tests/phase4.php         # 106 verificações de drill-down e telemetria
 php bin/verify-phase1.php    # 40 verificações de estrutura e runtime
 bash -n deploy/install.sh    # sintaxe do instalador
 ```

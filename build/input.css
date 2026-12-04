@@ -163,6 +163,75 @@
 		transform: rotate(-90deg);
 	}
 
+	/* Padrão de drill-down: link de volta, card-seletor e abas do recurso. */
+	.tp-drilldown {
+		@apply space-y-4;
+	}
+
+	.tp-drilldown-back {
+		@apply flex items-center gap-1.5 px-3 text-[12px] font-medium text-base-content/60 transition-colors duration-[180ms] hover:text-base-content;
+	}
+
+	.tp-resource-card {
+		@apply relative;
+	}
+
+	.tp-resource-selector {
+		@apply flex w-full items-center gap-3 rounded-xl border border-base-300 bg-base-200/60 p-2 text-left transition-colors duration-[180ms] hover:border-base-content/20;
+	}
+
+	.tp-resource-menu {
+		@apply mt-1 space-y-1 rounded-xl border border-base-300 bg-base-100 p-1;
+	}
+
+	.tp-resource-option {
+		@apply flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-[13px] text-base-content/70;
+	}
+
+	.tp-resource-option.is-current {
+		@apply bg-base-300 font-medium text-base-content;
+	}
+
+	.tp-resource-hint {
+		@apply block px-3 py-2 text-[11px] leading-relaxed text-base-content/40;
+	}
+
+	.tp-nav-tabs {
+		@apply space-y-1 border-l border-base-300 pl-2;
+	}
+
+	.tp-tabbar {
+		@apply flex flex-wrap items-center gap-1 border-b border-base-300 pb-2;
+	}
+
+	.tp-tab {
+		@apply inline-flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-medium text-base-content/60 transition-colors duration-[180ms] hover:bg-base-300/60 hover:text-base-content;
+	}
+
+	.tp-tab.is-active {
+		@apply bg-base-300 font-semibold text-base-content;
+	}
+
+	.tp-tab.is-disabled {
+		@apply cursor-not-allowed text-base-content/40 hover:bg-transparent;
+	}
+
+	.tp-live {
+		@apply hidden;
+	}
+
+	.tp-live.is-live {
+		@apply inline-flex;
+	}
+
+	.tp-live.is-live {
+		@apply border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400;
+	}
+
+	.tp-live.is-offline {
+		@apply inline-flex;
+	}
+
 	.tp-nav-link {
 		@apply flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-base-content/80 transition-colors duration-[180ms] hover:bg-base-300/60 hover:text-base-content;
 	}
@@ -325,6 +394,31 @@
 
 	.tp-alert-danger {
 		@apply border-red-500/40 bg-red-500/5 text-red-600 dark:text-red-400;
+	}
+
+	.tp-alert-warning {
+		@apply border-amber-500/40 bg-amber-500/5 text-amber-600 dark:text-amber-400;
+	}
+
+	.tp-chart {
+		@apply space-y-2;
+	}
+
+	.tp-chart-canvas {
+		@apply h-28 w-full;
+	}
+
+	.tp-chart-line {
+		fill: none;
+		stroke: var(--color-primary);
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.tp-chart-area {
+		fill: color-mix(in oklab, var(--color-primary) 12%, transparent);
+		stroke: none;
 	}
 
 	.tp-danger-zone {

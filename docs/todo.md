@@ -104,7 +104,7 @@ A camada de banco e as nove tabelas foram criadas na migração 1 (Fase 2). A re
 - [x] Implementar sidebar com marca, contexto do host, pill de status e grupos colapsáveis
 - [x] Implementar card de usuário no rodapé da sidebar
 - [x] Implementar topbar com breadcrumb e ação de suporte
-- [ ] Implementar padrão de drill-down por recurso (seletor + abas)
+- [x] Implementar padrão de drill-down por recurso (seletor + abas)
 - [x] Implementar layout responsivo
 - [x] Implementar alternância claro/escuro
 - [x] Compilar Tailwind CSS no release
@@ -126,7 +126,7 @@ A camada de banco e as nove tabelas foram criadas na migração 1 (Fase 2). A re
 - [ ] Criar chips de seleção com contador, pills de status e badge de contagem
 - [x] Criar painel de detalhe com pares rótulo/valor e valores copiáveis
 - [x] Criar faixa informativa e card de zona de perigo
-- [ ] Criar cabeçalho de recurso com avatar, status, ações e metadados
+- [x] Criar cabeçalho de recurso com avatar, status, ações e metadados
 - [x] Criar seção `Domínios` com o bloco do domínio do painel, subdomínios e domínios personalizados
 - [x] Criar estado vazio de "Nenhum domínio personalizado"
 - [x] Garantir funcionamento sem Node.js no host
@@ -136,30 +136,38 @@ O shell, os tokens e os componentes reutilizáveis foram entregues na Fase 3 do 
 
 Os assets são compilados na máquina de release por `bin/build-assets.sh` e versionados em `public/assets/`: Tailwind 4 + DaisyUI 5 com os temas `tinypanel` e `tinypanel-light`, Alpine.js, HTMX, Inter e JetBrains Mono servidos localmente. Nenhuma página referencia CDN.
 
-O que ficou pendente depende de telas que ainda não existem: o drill-down por recurso, o drawer de inspeção e o cabeçalho de recurso entram junto da primeira tela de recurso real; o modal de deploy depende da Fase 6 do plano; ordenação, ações por linha e paginação dependem de volume de dados; formulário, chips com contador e badge de contagem dependem das telas de configuração; e o estado de sucesso depende de haver uma ação real para confirmar.
+O que ficou pendente depende de telas que ainda não existem: o drawer de inspeção entra junto da primeira tela de recurso real; o modal de deploy depende da Fase 6 do plano; ordenação, ações por linha e paginação dependem de volume de dados; formulário, chips com contador e badge de contagem dependem das telas de configuração; e o estado de sucesso depende de haver uma ação real para confirmar.
+
+O padrão de drill-down e o cabeçalho de recurso chegaram na Fase 4 do plano, com o host como primeiro recurso: a sidebar troca as seções por link de volta, card-seletor e abas do recurso, e a tela traz cabeçalho com avatar, pill de status, ações e metadados.
 
 ## Fase 5 — Telemetria em tempo real
 
-- [ ] Ler uso de CPU
-- [ ] Ler RAM em MB e porcentagem
-- [ ] Ler swap em MB e porcentagem
-- [ ] Ler disco em GB e porcentagem
-- [ ] Ler load average 1, 5 e 15 minutos
-- [ ] Implementar endpoint SSE de métricas
-- [ ] Implementar reconexão com backoff
-- [ ] Implementar heartbeat SSE
-- [ ] Limitar assinantes SSE por usuário
-- [ ] Remover o polling HTTP de métricas a cada 4 segundos
-- [ ] Restringir HTMX a navegação parcial e formulários
-- [ ] Exibir alerta em RAM >= 80%
-- [ ] Exibir alerta em disco >= 80%
-- [ ] Verificar status do FrankenPHP/painel
-- [ ] Verificar status do Docker Engine
-- [ ] Verificar status do proxy configurado
-- [ ] Verificar status do UFW
-- [ ] Exportar diagnóstico JSON
+- [x] Ler uso de CPU
+- [x] Ler RAM em MB e porcentagem
+- [x] Ler swap em MB e porcentagem
+- [x] Ler disco em GB e porcentagem
+- [x] Ler load average 1, 5 e 15 minutos
+- [x] Implementar endpoint SSE de métricas
+- [x] Implementar reconexão com backoff
+- [x] Implementar heartbeat SSE
+- [x] Limitar assinantes SSE por usuário
+- [x] Remover o polling HTTP de métricas a cada 4 segundos
+- [x] Restringir HTMX a navegação parcial e formulários
+- [x] Exibir alerta em RAM >= 80%
+- [x] Exibir alerta em disco >= 80%
+- [x] Verificar status do FrankenPHP/painel
+- [x] Verificar status do Docker Engine
+- [x] Verificar status do proxy configurado
+- [x] Verificar status do UFW
+- [x] Exportar diagnóstico JSON
 - [ ] Testar vazamento de memória em 1 GB
 - [ ] Testar desconexão/reconexão SSE
+
+O módulo `src/Telemetry/` cobre a coleta e a persistência: `ProcMetricsSource` lê o `/proc` do Linux (CPU por diferença de contadores, memória e swap, load average e uptime) e degrada para `null` quando a leitura não é possível, `MetricStore` guarda **uma amostra por minuto** com retenção de **24 horas** e mantém em `settings` a base acumulada da CPU — assim o percentual continua correto depois de um reinício do worker. `SystemMetrics` junta tudo num retrato único e calcula os alertas de RAM e disco acima de 80%. `ServiceStatus` verifica Painel, Docker Engine, proxy (Caddy) e UFW por arquivo e binário, sem executar comandos no host. `MetricsStream` produz os frames SSE com heartbeat e duração limitada, e o navegador reabre a conexão com recuo exponencial de até 30 segundos.
+
+O polling de métricas saiu: o painel recebe as atualizações por `/api/metrics/stream` e o HTMX ficou restrito à navegação parcial sob demanda (o botão de atualizar recarrega `/partials/status`). O diagnóstico é exportável em `/api/diagnostics`, sem caminhos internos.
+
+Ficam pendentes os dois testes que exigem a VPS real: o consumo em 1 GB e a desconexão/reconexão do SSE ponta a ponta — a unidade do stream e o recuo do cliente já são verificados em `tests/phase4.php`, mas o comportamento sob carga real fica para a fase de hardening.
 
 ## Fase 6 — Deploy e proxy
 

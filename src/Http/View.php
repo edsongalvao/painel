@@ -32,6 +32,7 @@ final class View
         'list' => 'M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z',
         'server' => 'M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.64a3.375 3.375 0 00-3.285-2.602H7.923a3.375 3.375 0 00-3.285 2.602l-2.268 9.64a4.5 4.5 0 00-.12 1.03v.228m19.5 0a3 3 0 01-3 3H5.25a3 3 0 01-3-3m19.5 0a3 3 0 00-3 3H5.25a3 3 0 00-3-3m16.5 0h.008v.008h-.008v-.008zm-3 0h.008v.008h-.008v-.008z',
         'menu' => 'M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5',
+        'cpu' => 'M9 3.75v-.75m6 0v.75M9 20.25v.75m6 0v-.75M3.75 9H3m18 0h-.75M3.75 15H3m18 0h-.75M6.75 3.75h10.5A2.25 2.25 0 0119.5 6v10.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 16.5V6A2.25 2.25 0 016.75 3.75zm3 6h4.5v4.5h-4.5z',
         'sun' => 'M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z',
         'moon' => 'M21.752 15.002A9.72 9.72 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z',
         'search' => 'M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z',
@@ -64,7 +65,7 @@ final class View
     }
 
     /**
-     * @param array{user?: User|null, groups?: list<array<string, mixed>>, breadcrumb?: list<array{label: string, href?: string}>, activeId?: ?string, csrf?: string, version?: string, runtime?: string, host?: string, hostSpec?: string} $context
+     * @param array{user?: User|null, groups?: list<array<string, mixed>>, breadcrumb?: list<array{label: string, href?: string}>, activeId?: ?string, csrf?: string, version?: string, runtime?: string, host?: string, hostSpec?: string, resource?: array<string, mixed>|null} $context
      */
     public static function layout(string $title, string $content, array $context = []): string
     {
@@ -78,10 +79,13 @@ final class View
         $runtime = self::escape($context['runtime'] ?? 'frankenphp');
         $host = self::escape($context['host'] ?? 'localhost');
         $hostSpec = self::escape($context['hostSpec'] ?? '');
+        $resource = $context['resource'] ?? null;
 
         // A interpolação complexa do heredoc não executa chamadas de método;
         // por isso o HTML é montado antes e apenas interpolado.
-        $navigationHtml = self::renderNavigation($groups, $activeId);
+        $navigationHtml = $resource === null
+            ? self::renderNavigation($groups, $activeId)
+            : self::renderResourceNavigation($resource);
         $breadcrumbHtml = self::renderBreadcrumb($breadcrumb);
         $initials = self::initials($user);
         $userName = self::userName($user);
@@ -163,6 +167,7 @@ final class View
                         </div>
 
                         <div class="flex items-center gap-2">
+                            <span class="tp-live tp-pill tp-pill-muted" data-live-indicator>Reconectando</span>
                             <button type="button" class="tp-icon-button" data-theme-toggle title="Alternar tema" aria-label="Alternar tema">
                                 <svg class="size-5 dark:hidden" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" /></svg>
                                 <svg class="hidden size-5 dark:block" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.72 9.72 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" /></svg>
@@ -232,6 +237,78 @@ final class View
 
             $html .= '</div></div>';
         }
+
+        return $html;
+    }
+
+    /**
+     * Padrão de drill-down: a sidebar troca as seções pelo recurso aberto.
+     *
+     * @param array{name: string, kind: string, avatar: string, status: string, backHref: string, backLabel: string, tabs: list<array{id: string, label: string, href: string, enabled: bool}>, activeTab: string, switchable?: list<array{label: string, href: string, current: bool}>, switchHint?: string} $resource
+     */
+    private static function renderResourceNavigation(array $resource): string
+    {
+        $name = self::escape((string) $resource['name']);
+        $kind = self::escape((string) $resource['kind']);
+        $avatar = self::escape((string) $resource['avatar']);
+        $status = self::escape((string) $resource['status']);
+        $backHref = self::escape((string) $resource['backHref']);
+        $backLabel = self::escape((string) $resource['backLabel']);
+        $activeTab = (string) $resource['activeTab'];
+
+        $html = '<div class="tp-drilldown">';
+        $html .= '<a class="tp-drilldown-back" href="' . $backHref . '">‹ Voltar para ' . $backLabel . '</a>';
+
+        $html .= '<div class="tp-resource-card" x-data="{ switcher: false }">';
+        $html .= '<button type="button" class="tp-resource-selector" x-on:click="switcher = ! switcher" x-bind:aria-expanded="switcher">';
+        $html .= '<span class="tp-avatar size-9 rounded-full text-xs">' . $avatar . '</span>';
+        $html .= '<span class="min-w-0 flex-1">';
+        $html .= '<span class="block truncate text-xs font-semibold">' . $name . '</span>';
+        $html .= '<span class="tp-pill tp-pill-success mt-1"><span class="tp-status-dot"></span> ' . $status . '</span>';
+        $html .= '</span>';
+        $html .= self::icon('chevron', 'tp-nav-chevron');
+        $html .= '</button>';
+
+        $html .= '<div class="tp-resource-menu" x-show="switcher" x-cloak>';
+
+        foreach ($resource['switchable'] ?? [] as $entry) {
+            $current = ($entry['current'] ?? false) === true;
+            $classes = 'tp-resource-option' . ($current ? ' is-current' : '');
+
+            $html .= '<span class="' . $classes . '">'
+                . '<span class="truncate">' . self::escape((string) $entry['label']) . '</span>'
+                . ($current ? '<span class="tp-nav-badge">ATUAL</span>' : '')
+                . '</span>';
+        }
+
+        if (isset($resource['switchHint'])) {
+            $html .= '<span class="tp-resource-hint">' . self::escape((string) $resource['switchHint']) . '</span>';
+        }
+
+        $html .= '</div></div>';
+
+        $html .= '<nav class="tp-nav-tabs" aria-label="Abas do recurso">';
+
+        foreach ($resource['tabs'] as $tab) {
+            $isActive = $tab['id'] === $activeTab;
+
+            if (($tab['enabled'] ?? false) !== true) {
+                $html .= '<span class="tp-nav-link is-disabled" aria-disabled="true">'
+                    . '<span class="truncate">' . self::escape((string) $tab['label']) . '</span>'
+                    . '<span class="tp-nav-badge">EM BREVE</span>'
+                    . '</span>';
+
+                continue;
+            }
+
+            $html .= '<a class="tp-nav-link' . ($isActive ? ' is-active' : '') . '" href="'
+                . self::escape((string) $tab['href']) . '"'
+                . ($isActive ? ' aria-current="page"' : '') . '>'
+                . '<span class="truncate">' . self::escape((string) $tab['label']) . '</span>'
+                . '</a>';
+        }
+
+        $html .= '</nav></div>';
 
         return $html;
     }

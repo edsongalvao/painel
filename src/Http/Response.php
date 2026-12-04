@@ -14,11 +14,13 @@ final class Response
 {
     /**
      * @param list<array{0: string, 1: string}> $headers
+     * @param (\Closure(): void)|null $stream Produz o corpo em fluxo, quando a resposta é progressiva
      */
     private function __construct(
         private readonly int $status,
         private readonly array $headers,
         private readonly string $body,
+        private readonly ?\Closure $stream = null,
     ) {
     }
 
@@ -52,6 +54,27 @@ final class Response
     public static function redirect(string $location, int $status = 302): self
     {
         return new self($status, [['Location', $location]], '');
+    }
+
+    /**
+     * Resposta progressiva de Server-Sent Events.
+     *
+     * O produtor é executado no envio, depois dos cabeçalhos: é o que permite
+     * enviar eventos incrementalmente em vez de montar o corpo inteiro antes.
+     */
+    public static function sse(callable $producer): self
+    {
+        return new self(
+            200,
+            [
+                ['Content-Type', 'text/event-stream; charset=utf-8'],
+                ['Cache-Control', 'no-cache, no-store, no-transform'],
+                ['Connection', 'keep-alive'],
+                ['X-Accel-Buffering', 'no'],
+            ],
+            '',
+            \Closure::fromCallable($producer),
+        );
     }
 
     public function withHeader(string $name, string $value): self
@@ -131,6 +154,12 @@ final class Response
             foreach ($this->headers as [$name, $value]) {
                 header($name . ': ' . $value, true);
             }
+        }
+
+        if ($this->stream !== null) {
+            ($this->stream)();
+
+            return;
         }
 
         echo $this->body;

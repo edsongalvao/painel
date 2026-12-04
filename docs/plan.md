@@ -416,11 +416,14 @@ tests/
   smoke.php
   phase2.php
   phase3.php
+  phase4.php
 ```
 
 O módulo `src/Exposure/` concentra a lógica de exposição: detecção de IP público, perfis de exposição, verificação de DNS, ciclo de vida de domínios e geração do site block no arquivo Caddy gerenciado.
 
 O módulo `src/Http/` traz o núcleo de transporte (Request, Response, Router e View). O `src/Http/Pages.php` reúne os componentes reutilizáveis da interface — toolbar, tabela, estado vazio, painel de detalhe, faixa informativa e zona de perigo — e o `src/System/Navigation.php` mantém a lista única de itens que alimenta a sidebar, o breadcrumb e o título de cada página. O `src/System/Application.php` monta o contêiner por processo, resolve a sessão do cookie e aplica o filtro de permissão e CSRF antes de cada handler.
+
+O módulo `src/Telemetry/` cobre a observabilidade do host: `ProcMetricsSource` lê o `/proc` do Linux, `MetricStore` guarda uma amostra por minuto com retenção de 24 horas, `SystemMetrics` produz o retrato único consumido pela interface e pelo stream, `ServiceStatus` verifica Painel, Docker, proxy e UFW por arquivo e binário, e `MetricsStream` emite os frames SSE com heartbeat e duração limitada.
 
 ---
 

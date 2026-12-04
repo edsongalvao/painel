@@ -27,17 +27,24 @@ final class Pages
         $activityHtml = self::activityList($activity);
         $detailsHtml = self::detailPanel($details);
 
+        // Atualização sob demanda: o HTMX recarrega o parcial e o SSE mantém os
+        // valores ao vivo — não há polling de métricas.
+        $refreshButton = '<button type="button" class="tp-icon-button" hx-get="/partials/status"'
+            . ' hx-target="#tp-status-cards" hx-swap="innerHTML" hx-indicator="#tp-status-loading"'
+            . ' title="Atualizar" aria-label="Atualizar">' . self::refreshIcon() . '</button>';
+
         return self::pageHeader(
             'Visão geral',
             'Estado do host e do painel em um só lugar.',
             [
                 '<span class="tp-pill tp-pill-success"><span class="tp-status-dot"></span> Painel operacional</span>',
                 '<span class="tp-code text-[11px] text-base-content/40">' . View::escape($user->email) . '</span>',
+                $refreshButton,
             ]
         ) . <<<HTML
         <div class="mt-6" id="tp-status-panel">
             <span id="tp-status-loading" class="htmx-indicator loading loading-xs text-primary" aria-hidden="true"></span>
-            <div class="grid gap-4 lg:grid-cols-3" id="tp-status-cards" hx-get="/partials/status" hx-trigger="load, every 15s" hx-swap="innerHTML" hx-indicator="#tp-status-loading">
+            <div class="grid gap-4 lg:grid-cols-3" id="tp-status-cards">
                 {$statusCardsHtml}
             </div>
         </div>
@@ -72,7 +79,12 @@ final class Pages
     }
 
     /**
-     * @param list<array{label: string, value: string, hint?: string, progress?: int}> $cards
+     * Cards de status.
+     *
+     * Quando o card informa a métrica que representa, ele recebe seletores
+     * estáveis para que o stream SSE atualize o valor sem recarregar a página.
+     *
+     * @param list<array{label: string, value: string, hint?: string, progress?: int, metric?: string}> $cards
      */
     public static function statusCards(array $cards): string
     {
@@ -82,18 +94,22 @@ final class Pages
             $progress = '';
 
             if (isset($card['progress'])) {
-                $progress = '<div class="tp-progress mt-3" role="progressbar" aria-valuenow="' . (int) $card['progress']
-                    . '" aria-valuemin="0" aria-valuemax="100"></div>';
+                $progress = '<progress class="tp-progress mt-3" value="' . (int) $card['progress']
+                    . '" max="100" aria-label="' . View::escape($card['label']) . '" data-metric-progress></progress>';
             }
 
             $hint = isset($card['hint'])
-                ? '<p class="mt-1 text-[12px] text-base-content/50">' . View::escape($card['hint']) . '</p>'
+                ? '<p class="mt-1 text-[12px] text-base-content/50" data-metric-hint>' . View::escape($card['hint']) . '</p>'
                 : '';
 
-            $html .= '<div class="tp-card tp-card-body">'
+            $attributes = isset($card['metric'])
+                ? ' data-metric-card="' . View::escape($card['metric']) . '"'
+                : '';
+
+            $html .= '<div class="tp-card tp-card-body"' . $attributes . '>'
                 . '<p class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">'
                 . View::escape($card['label']) . '</p>'
-                . '<p class="tp-metric-value mt-1">' . View::escape($card['value']) . '</p>'
+                . '<p class="tp-metric-value mt-1" data-metric-value>' . View::escape($card['value']) . '</p>'
                 . $hint
                 . $progress
                 . '</div>';
@@ -306,6 +322,214 @@ final class Pages
         return '<header class="flex flex-wrap items-start justify-between gap-3">'
             . '<div><h1 class="text-xl font-semibold tracking-tight">' . View::escape($title) . '</h1>'
             . $subtitleHtml . '</div><div>' . $tags . '</div></header>';
+    }
+
+    /**
+     * Cabeçalho de recurso: avatar, nome, status, metadados e ações.
+     *
+     * @param array{name: string, kind: string, avatar: string, status: string, statusTone: string, uptime: string, meta: list<array{label: string, value: string}>, actions: list<array{label: string, href?: string, icon?: string, primary?: bool}>} $resource
+     */
+    public static function resourceHeader(array $resource): string
+    {
+        $name = self::escapeText($resource['name']);
+        $kind = self::escapeText($resource['kind']);
+        $avatar = self::escapeText($resource['avatar']);
+        $status = self::escapeText($resource['status']);
+        $uptime = self::escapeText($resource['uptime']);
+        $tone = self::escapeText($resource['statusTone']);
+
+        $html = '<header class="tp-resource-header">';
+        $html .= '<span class="tp-avatar size-12 rounded-xl text-sm">' . $avatar . '</span>';
+        $html .= '<div class="min-w-0 flex-1">';
+        $html .= '<div class="flex flex-wrap items-center gap-2">';
+        $html .= '<h1 class="truncate text-xl font-semibold tracking-tight">' . $name . '</h1>';
+        $html .= '<span class="tp-pill tp-pill-' . $tone . '"><span class="tp-status-dot"></span> ' . $status . '</span>';
+        $html .= '</div>';
+        $html .= '<p class="tp-card-subtitle">' . $kind . ' · ' . $uptime . '</p>';
+        $html .= '</div>';
+
+        $actions = '';
+
+        foreach ($resource['actions'] as $action) {
+            $classes = 'btn btn-sm ' . (($action['primary'] ?? false) === true
+                ? 'bg-base-content text-base-100 hover:bg-base-content/90'
+                : 'btn-outline');
+
+            $icon = isset($action['icon']) ? View::icon((string) $action['icon'], 'size-4') : '';
+            $label = self::escapeText($action['label']);
+
+            if (isset($action['href'])) {
+                $actions .= '<a class="' . $classes . '" href="' . self::escapeText($action['href']) . '">'
+                    . $icon . $label . '</a>';
+
+                continue;
+            }
+
+            $actions .= '<button type="button" class="' . $classes . '">' . $icon . $label . '</button>';
+        }
+
+        if ($actions !== '') {
+            $html .= '<div class="flex flex-wrap items-center gap-2">' . $actions . '</div>';
+        }
+
+        $html .= '</header>';
+
+        $meta = '';
+
+        foreach ($resource['meta'] as $entry) {
+            $meta .= '<div class="tp-detail-row"><span class="tp-detail-label">'
+                . self::escapeText($entry['label']) . '</span><span class="tp-code">'
+                . self::escapeText($entry['value']) . '</span></div>';
+        }
+
+        if ($meta !== '') {
+            $html .= '<div class="tp-detail mt-4">' . $meta . '</div>';
+        }
+
+        return $html;
+    }
+
+    /**
+     * Barra de abas do recurso, no rodapé da tela de detalhe.
+     *
+     * @param list<array{id: string, label: string, href: string, enabled: bool}> $tabs
+     */
+    public static function tabBar(array $tabs, string $activeId): string
+    {
+        $html = '<nav class="tp-tabbar" aria-label="Abas do recurso">';
+
+        foreach ($tabs as $tab) {
+            $isActive = $tab['id'] === $activeId;
+
+            if (($tab['enabled'] ?? false) !== true) {
+                $html .= '<span class="tp-tab is-disabled" aria-disabled="true">'
+                    . self::escapeText($tab['label'])
+                    . '<span class="tp-nav-badge">EM BREVE</span>'
+                    . '</span>';
+
+                continue;
+            }
+
+            $html .= '<a class="tp-tab' . ($isActive ? ' is-active' : '') . '" href="'
+                . self::escapeText($tab['href']) . '"'
+                . ($isActive ? ' aria-current="page"' : '') . '>'
+                . self::escapeText($tab['label']) . '</a>';
+        }
+
+        return $html . '</nav>';
+    }
+
+    /**
+     * Lista de serviços monitorados com o estado de cada um.
+     *
+     * @param list<array{name: string, label: string, status: string, detail: string}> $services
+     */
+    public static function serviceList(array $services): string
+    {
+        $html = '<div class="divide-y divide-base-300">';
+
+        foreach ($services as $service) {
+            $html .= '<div class="flex flex-wrap items-center justify-between gap-3 py-3">';
+            $html .= '<div class="min-w-0">';
+            $html .= '<p class="text-[13px] font-medium">' . self::escapeText($service['label']) . '</p>';
+            $html .= '<p class="tp-card-subtitle">' . self::escapeText($service['detail']) . '</p>';
+            $html .= '</div>';
+            $html .= self::servicePill($service['status']);
+            $html .= '</div>';
+        }
+
+        return $html . '</div>';
+    }
+
+    /**
+     * Gráfico compacto do histórico, desenhado em SVG.
+     *
+     * @param list<array<string, mixed>> $samples
+     */
+    public static function historyChart(string $metric, array $samples, string $label): string
+    {
+        if ($samples === []) {
+            return '<div class="tp-empty"><span class="tp-empty-icon">' . self::iconMarkup('activity') . '</span>'
+                . '<p class="text-sm font-semibold">Sem amostras ainda</p>'
+                . '<p class="max-w-md text-[13px] text-base-content/60">O histórico começa a ser registrado assim que o painel coleta a primeira métrica.</p>'
+                . '</div>';
+        }
+
+        $width = 600;
+        $height = 120;
+        $padding = 4;
+        $count = count($samples);
+        $step = $count > 1 ? ($width - ($padding * 2)) / ($count - 1) : 0;
+
+        $points = [];
+        $last = 0.0;
+
+        foreach ($samples as $index => $sample) {
+            $value = max(0.0, min(100.0, (float) ($sample[$metric] ?? 0)));
+            $last = $value;
+            $x = $padding + ($step * $index);
+            $y = $height - $padding - (($value / 100) * ($height - ($padding * 2)));
+            $points[] = round($x, 2) . ',' . round($y, 2);
+        }
+
+        $polyline = implode(' ', $points);
+        $area = $padding . ',' . ($height - $padding) . ' ' . $polyline . ' ' . round($padding + ($step * ($count - 1)), 2) . ',' . ($height - $padding);
+
+        $html = '<figure class="tp-chart">';
+        $html .= '<figcaption class="flex items-baseline justify-between gap-3">';
+        $html .= '<span class="text-[13px] font-medium">' . self::escapeText($label) . '</span>';
+        $html .= '<span class="tp-code text-base-content/60">' . number_format($last, 1, ',', '.') . '% · '
+            . $count . ' amostras</span>';
+        $html .= '</figcaption>';
+        $html .= '<svg class="tp-chart-canvas" viewBox="0 0 ' . $width . ' ' . $height . '" preserveAspectRatio="none" role="img" aria-label="Histórico de ' . self::escapeText($label) . '">';
+        $html .= '<polygon class="tp-chart-area" points="' . $area . '" />';
+        $html .= '<polyline class="tp-chart-line" points="' . $polyline . '" />';
+        $html .= '</svg>';
+        $html .= '</figure>';
+
+        return $html;
+    }
+
+    /**
+     * Faixas de alerta do host, com o threshold já aplicado.
+     *
+     * @param list<array{metric: string, level: string, message: string}> $alerts
+     */
+    public static function alertList(array $alerts): string
+    {
+        if ($alerts === []) {
+            return '';
+        }
+
+        $html = '<div class="space-y-2">';
+
+        foreach ($alerts as $alert) {
+            $class = ($alert['level'] ?? 'warning') === 'danger' ? 'tp-alert tp-alert-danger' : 'tp-alert tp-alert-warning';
+
+            $html .= '<div class="' . $class . '" role="alert">' . View::icon('warning', 'size-4')
+                . '<span>' . self::escapeText($alert['message']) . '</span></div>';
+        }
+
+        return $html . '</div>';
+    }
+
+    private static function servicePill(string $status): string
+    {
+        $tone = match ($status) {
+            'ok' => 'tp-pill-success',
+            'warn' => 'tp-pill-warning',
+            'off' => 'tp-pill-danger',
+            default => 'tp-pill-muted',
+        };
+
+        $label = match ($status) {
+            'ok' => 'Operacional',
+            'warn' => 'Atenção',
+            'off' => 'Inativo',
+            default => 'Desconhecido',
+        };
+
+        return '<span class="tp-pill ' . $tone . '">' . $label . '</span>';
     }
 
     private static function searchIcon(): string

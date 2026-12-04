@@ -17,6 +17,11 @@ use Panel\Security\Csrf;
 use Panel\Security\GateService;
 use Panel\Security\Reauth;
 use Panel\Security\SessionManager;
+use Panel\Telemetry\MetricStore;
+use Panel\Telemetry\MetricsStream;
+use Panel\Telemetry\ProcMetricsSource;
+use Panel\Telemetry\ServiceStatus;
+use Panel\Telemetry\SystemMetrics;
 
 /**
  * Núcleo da aplicação.
@@ -50,6 +55,14 @@ final class Application
 
     private AuditLogger $audit;
 
+    private SystemMetrics $metrics;
+
+    private MetricStore $metricStore;
+
+    private ServiceStatus $services;
+
+    private MetricsStream $stream;
+
     /* Estado da requisição — descartado em terminate(). */
     private ?User $user = null;
 
@@ -66,6 +79,10 @@ final class Application
         Reauth $reauth,
         AuthService $auth,
         AuditLogger $audit,
+        SystemMetrics $metrics,
+        MetricStore $metricStore,
+        ServiceStatus $services,
+        MetricsStream $stream,
     ) {
         $this->config = $config;
         $this->router = $router;
@@ -76,6 +93,10 @@ final class Application
         $this->reauth = $reauth;
         $this->auth = $auth;
         $this->audit = $audit;
+        $this->metrics = $metrics;
+        $this->metricStore = $metricStore;
+        $this->services = $services;
+        $this->stream = $stream;
         $this->startedAt = microtime(true);
     }
 
@@ -91,6 +112,14 @@ final class Application
         $audit = new AuditLogger($database);
         $reauth = new Reauth($sessions);
         $auth = new AuthService($database, $sessions, $audit, $gate);
+        $metricStore = new MetricStore($database);
+        $metrics = new SystemMetrics(
+            new ProcMetricsSource(),
+            $metricStore,
+            is_dir($config->dataDir) ? $config->dataDir : $config->panelDir
+        );
+        $services = new ServiceStatus($config->configDir, [], self::$workerMode);
+        $stream = new MetricsStream();
 
         $application = new self(
             $config,
@@ -102,6 +131,10 @@ final class Application
             $reauth,
             $auth,
             $audit,
+            $metrics,
+            $metricStore,
+            $services,
+            $stream,
         );
 
         $application->registerRoutes();
@@ -123,6 +156,14 @@ final class Application
         $audit = new AuditLogger($database);
         $reauth = new Reauth($sessions);
         $auth = new AuthService($database, $sessions, $audit, $gate);
+        $metricStore = new MetricStore($database);
+        $metrics = new SystemMetrics(
+            new ProcMetricsSource(),
+            $metricStore,
+            is_dir($config->dataDir) ? $config->dataDir : $config->panelDir
+        );
+        $services = new ServiceStatus($config->configDir, [], self::$workerMode);
+        $stream = new MetricsStream();
 
         $application = new self(
             $config,
@@ -134,6 +175,10 @@ final class Application
             $reauth,
             $auth,
             $audit,
+            $metrics,
+            $metricStore,
+            $services,
+            $stream,
         );
 
         $application->registerRoutes();
@@ -184,6 +229,26 @@ final class Application
     public function auditLogger(): AuditLogger
     {
         return $this->audit;
+    }
+
+    public function metrics(): SystemMetrics
+    {
+        return $this->metrics;
+    }
+
+    public function metricStore(): MetricStore
+    {
+        return $this->metricStore;
+    }
+
+    public function serviceStatus(): ServiceStatus
+    {
+        return $this->services;
+    }
+
+    public function metricsStream(): MetricsStream
+    {
+        return $this->stream;
     }
 
     public function currentUser(): ?User
@@ -326,6 +391,29 @@ final class Application
         $this->router->get('/sessoes', fn (): Response => $this->renderSessions(), GateService::PERMISSION_USERS_MANAGE);
         $this->router->get('/auditoria', fn (): Response => $this->renderAudit(), GateService::PERMISSION_DIAGNOSTICS_EXPORT);
         $this->router->get('/exposicao', fn (): Response => $this->renderExposure(), GateService::PERMISSION_EXPOSURE_MANAGE);
+
+        // Drill-down do recurso host.
+        $this->router->get('/host', fn (): Response => $this->renderHostOverview(), GateService::PERMISSION_TELEMETRY_VIEW);
+        $this->router->get('/host/metricas', fn (): Response => $this->renderHostMetrics(), GateService::PERMISSION_TELEMETRY_VIEW);
+        $this->router->get('/host/servicos', fn (): Response => $this->renderHostServices(), GateService::PERMISSION_TELEMETRY_VIEW);
+
+        $this->router->get(
+            '/api/metrics',
+            fn (): Response => Response::json($this->telemetryPayload()),
+            GateService::PERMISSION_TELEMETRY_VIEW
+        );
+
+        $this->router->get(
+            '/api/metrics/stream',
+            fn (): Response => $this->streamMetrics(),
+            GateService::PERMISSION_TELEMETRY_VIEW
+        );
+
+        $this->router->get(
+            '/api/diagnostics',
+            fn (): Response => Response::json($this->diagnosticsPayload()),
+            GateService::PERMISSION_DIAGNOSTICS_EXPORT
+        );
 
         $this->router->get(
             '/partials/status',
@@ -689,22 +777,394 @@ final class Application
         return $this->render('exposure', 'Exposição', $content);
     }
 
+    private function renderHostOverview(): Response
+    {
+        $snapshot = $this->metrics->snapshot();
+        $this->metrics->record($snapshot);
+
+        $services = $this->services->all();
+        $activity = [];
+
+        foreach ($this->audit->recent(6) as $entry) {
+            $activity[] = [
+                'label' => (string) $entry['action'],
+                'value' => (string) ($entry['target'] ?? ''),
+                'time' => (string) $entry['created_at'],
+            ];
+        }
+
+        $content = $this->hostHeader($snapshot, $services)
+            . '<div class="mt-6">' . Pages::alertList($snapshot['alerts'] ?? []) . '</div>'
+            . '<div class="mt-6 grid gap-4 lg:grid-cols-3">'
+            . Pages::statusCards($this->hostCards($snapshot))
+            . '</div>'
+            . '<div class="mt-4 grid gap-4 lg:grid-cols-5">'
+            . '<section class="tp-card lg:col-span-3"><header class="tp-card-header"><div>'
+            . '<h2 class="tp-card-title">Atividade recente</h2>'
+            . '<p class="tp-card-subtitle">Últimos eventos registrados na auditoria.</p>'
+            . '</div></header><div class="tp-card-body">'
+            . Pages::activityList($activity)
+            . '</div></section>'
+            . '<section class="tp-card lg:col-span-2"><header class="tp-card-header"><div>'
+            . '<h2 class="tp-card-title">Detalhes</h2>'
+            . '<p class="tp-card-subtitle">Estado do host neste momento.</p>'
+            . '</div></header><div class="tp-card-body">'
+            . Pages::detailPanel($this->hostDetails($snapshot))
+            . '</div></section>'
+            . '</div>'
+            . '<div class="mt-4">'
+            . Pages::tabBar($this->hostTabs(), 'host-overview')
+            . '</div>';
+
+        return $this->render('host', 'Servidor', $content, Navigation::RESOURCE_HOST, 'host-overview');
+    }
+
+    private function renderHostMetrics(): Response
+    {
+        $snapshot = $this->metrics->snapshot();
+        $this->metrics->record($snapshot);
+
+        $samples = $this->metricStore->recent(1440);
+
+        $content = $this->hostHeader($snapshot, $this->services->all())
+            . '<div class="mt-6">' . Pages::alertList($snapshot['alerts'] ?? []) . '</div>'
+            . '<div class="mt-6 grid gap-4 lg:grid-cols-3">'
+            . Pages::statusCards($this->hostCards($snapshot))
+            . '</div>'
+            . '<div class="mt-4 grid gap-4 lg:grid-cols-3">'
+            . '<section class="tp-card"><header class="tp-card-header"><div>'
+            . '<h2 class="tp-card-title">CPU</h2>'
+            . '<p class="tp-card-subtitle">Percentual de uso nas últimas 24 horas.</p>'
+            . '</div></header><div class="tp-card-body">'
+            . Pages::historyChart('cpu_percent', $samples, 'CPU')
+            . '</div></section>'
+            . '<section class="tp-card"><header class="tp-card-header"><div>'
+            . '<h2 class="tp-card-title">Memória</h2>'
+            . '<p class="tp-card-subtitle">Percentual de uso nas últimas 24 horas.</p>'
+            . '</div></header><div class="tp-card-body">'
+            . Pages::historyChart('ram_percent', $samples, 'Memória')
+            . '</div></section>'
+            . '<section class="tp-card"><header class="tp-card-header"><div>'
+            . '<h2 class="tp-card-title">Disco</h2>'
+            . '<p class="tp-card-subtitle">Percentual de uso nas últimas 24 horas.</p>'
+            . '</div></header><div class="tp-card-body">'
+            . Pages::historyChart('disk_percent', $samples, 'Disco')
+            . '</div></section>'
+            . '</div>'
+            . '<div class="mt-4">'
+            . Pages::tabBar($this->hostTabs(), 'host-metrics')
+            . '</div>';
+
+        return $this->render('host', 'Métricas do servidor', $content, Navigation::RESOURCE_HOST, 'host-metrics');
+    }
+
+    private function renderHostServices(): Response
+    {
+        $services = $this->services->all();
+        $snapshot = $this->metrics->snapshot();
+
+        $content = $this->hostHeader($snapshot, $services)
+            . '<section class="tp-card mt-6"><header class="tp-card-header"><div>'
+            . '<h2 class="tp-card-title">Serviços monitorados</h2>'
+            . '<p class="tp-card-subtitle">Verificação por arquivo e binário, sem executar comandos no host.</p>'
+            . '</div></header><div class="tp-card-body">'
+            . Pages::serviceList($services)
+            . '</div></section>'
+            . '<div class="mt-4">'
+            . Pages::tabBar($this->hostTabs(), 'host-services')
+            . '</div>';
+
+        return $this->render('host', 'Serviços do servidor', $content, Navigation::RESOURCE_HOST, 'host-services');
+    }
+
+    /**
+     * Cabeçalho do recurso host.
+     *
+     * @param array<string, mixed> $snapshot
+     * @param list<array{name: string, label: string, status: string, detail: string}> $services
+     */
+    private function hostHeader(array $snapshot, array $services): string
+    {
+        $hostname = (string) gethostname();
+        $online = true;
+
+        foreach ($services as $service) {
+            if ($service['status'] === ServiceStatus::STATUS_OFF) {
+                $online = false;
+
+                break;
+            }
+        }
+
+        return Pages::resourceHeader([
+            'name' => $hostname,
+            'kind' => 'Servidor',
+            'avatar' => self::initialsOf($hostname),
+            'status' => $online ? 'Online' : 'Atenção',
+            'statusTone' => $online ? 'success' : 'warning',
+            'uptime' => 'ativo há ' . self::humanizeUptime($snapshot['uptime_seconds'] ?? null),
+            'meta' => [
+                ['label' => 'Runtime', 'value' => self::isWorkerMode() ? 'FrankenPHP Worker' : 'FrankenPHP clássico'],
+                ['label' => 'PHP', 'value' => PHP_VERSION],
+                ['label' => 'Amostras', 'value' => (string) $this->metricStore->sampleCount()],
+                ['label' => 'Coleta', 'value' => (string) ($snapshot['collected_at'] ?? '—')],
+            ],
+            'actions' => [
+                ['label' => 'Atualizar', 'icon' => 'refresh', 'href' => '/host'],
+                ['label' => 'Exportar diagnóstico', 'icon' => 'external', 'href' => '/api/diagnostics'],
+            ],
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $snapshot
+     *
+     * @return list<array{label: string, value: string, hint?: string, progress?: int}>
+     */
+    private function hostCards(array $snapshot): array
+    {
+        return [
+            [
+                'label' => 'CPU',
+                'value' => self::percent((float) ($snapshot['cpu_percent'] ?? 0)),
+                'hint' => 'uso atual',
+                'progress' => (int) round((float) ($snapshot['cpu_percent'] ?? 0)),
+                'metric' => 'cpu',
+            ],
+            [
+                'label' => 'Memória',
+                'value' => number_format((float) ($snapshot['ram_used_mb'] ?? 0), 0, ',', '.') . ' MB',
+                'hint' => self::percent((float) ($snapshot['ram_percent'] ?? 0)) . ' de '
+                    . number_format((float) ($snapshot['ram_total_mb'] ?? 0), 0, ',', '.') . ' MB',
+                'progress' => (int) round((float) ($snapshot['ram_percent'] ?? 0)),
+                'metric' => 'ram',
+            ],
+            [
+                'label' => 'Disco',
+                'value' => number_format((float) ($snapshot['disk_used_gb'] ?? 0), 1, ',', '.') . ' GB',
+                'hint' => self::percent((float) ($snapshot['disk_percent'] ?? 0)) . ' de '
+                    . number_format((float) ($snapshot['disk_total_gb'] ?? 0), 1, ',', '.') . ' GB',
+                'progress' => (int) round((float) ($snapshot['disk_percent'] ?? 0)),
+                'metric' => 'disk',
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $snapshot
+     *
+     * @return list<array{label: string, value: string, copyable?: bool}>
+     */
+    private function hostDetails(array $snapshot): array
+    {
+        return [
+            ['label' => 'Swap', 'value' => number_format((float) ($snapshot['swap_used_mb'] ?? 0), 0, ',', '.')
+                . ' MB (' . self::percent((float) ($snapshot['swap_percent'] ?? 0)) . ')'],
+            ['label' => 'Load average', 'value' => number_format((float) ($snapshot['load1'] ?? 0), 2, ',', '.')
+                . ' · ' . number_format((float) ($snapshot['load5'] ?? 0), 2, ',', '.')
+                . ' · ' . number_format((float) ($snapshot['load15'] ?? 0), 2, ',', '.')],
+            ['label' => 'Coleta', 'value' => (string) ($snapshot['collected_at'] ?? '—')],
+            ['label' => 'Host', 'value' => (string) gethostname(), 'copyable' => true],
+        ];
+    }
+
+    /**
+     * @return list<array{id: string, label: string, href: string, enabled: bool}>
+     */
+    private function hostTabs(): array
+    {
+        return (new Navigation($this->gate, $this->user?->role))->resourceTabs(Navigation::RESOURCE_HOST);
+    }
+
+    /**
+     * Contexto de drill-down mostrado na sidebar.
+     *
+     * @return array<string, mixed>
+     */
+    private function hostResourceContext(string $activeTab): array
+    {
+        $hostname = (string) gethostname();
+        $services = $this->services->all();
+        $online = true;
+
+        foreach ($services as $service) {
+            if ($service['status'] === ServiceStatus::STATUS_OFF) {
+                $online = false;
+
+                break;
+            }
+        }
+
+        return [
+            'name' => $hostname,
+            'kind' => 'Servidor',
+            'avatar' => self::initialsOf($hostname),
+            'status' => $online ? 'Online' : 'Atenção',
+            'backHref' => '/',
+            'backLabel' => 'Principal',
+            'tabs' => $this->hostTabs(),
+            'activeTab' => $activeTab,
+            'switchable' => [
+                ['label' => $hostname . ' — este servidor', 'href' => '/host', 'current' => true],
+            ],
+            'switchHint' => 'Aplicações e bancos entram no drill-down quando forem gerenciados.',
+        ];
+    }
+
+    /**
+     * Retrato de telemetria com os contadores do painel.
+     *
+     * @return array<string, mixed>
+     */
+    private function telemetryPayload(): array
+    {
+        $snapshot = $this->metrics->snapshot();
+        $this->metrics->record($snapshot);
+
+        return [
+            'metrics' => $snapshot,
+            'counters' => $this->counters(),
+            // Valores já formatados: o navegador apenas escreve o texto.
+            'cards' => array_merge($this->statusCards(), $this->hostCards($snapshot)),
+        ];
+    }
+
+    /**
+     * Diagnóstico exportável do host e do painel.
+     *
+     * @return array<string, mixed>
+     */
+    private function diagnosticsPayload(): array
+    {
+        $snapshot = $this->metrics->snapshot();
+
+        return [
+            'panel' => [
+                'version' => $this->version,
+                'runtime' => self::isWorkerMode() ? 'frankenphp-worker' : 'frankenphp-classic',
+                'php' => PHP_VERSION,
+                'uptime_seconds' => (int) (microtime(true) - $this->startedAt),
+            ],
+            'host' => [
+                'name' => (string) gethostname(),
+                'system' => php_uname('s'),
+                'release' => php_uname('r'),
+                'uptime_seconds' => $snapshot['uptime_seconds'],
+            ],
+            'metrics' => $snapshot,
+            'services' => $this->services->all(),
+            'counters' => $this->counters(),
+            'generated_at' => gmdate('c'),
+        ];
+    }
+
+    /**
+     * @return array{sessions: int, users: int, events: int}
+     */
+    private function counters(): array
+    {
+        return [
+            'sessions' => (int) $this->database->fetchValue(
+                'SELECT COUNT(*) FROM sessions WHERE expires_at > :now',
+                ['now' => gmdate('Y-m-d H:i:s')]
+            ),
+            'users' => $this->auth->countUsers(),
+            'events' => (int) $this->database->fetchValue('SELECT COUNT(*) FROM audit_logs'),
+        ];
+    }
+
+    /**
+     * Stream SSE de métricas.
+     */
+    private function streamMetrics(): Response
+    {
+        $userId = (int) ($this->user?->id ?? 0);
+
+        if (!$this->stream->acquire($userId)) {
+            return Response::json(
+                ['status' => 'error', 'message' => 'Limite de streams simultâneos atingido.'],
+                429
+            );
+        }
+
+        $stream = $this->stream;
+
+        return Response::sse(function () use ($stream, $userId): void {
+            try {
+                foreach ($stream->frames(fn (): array => $this->telemetryPayload()) as $frame) {
+                    echo $frame;
+
+                    if (ob_get_level() > 0) {
+                        ob_flush();
+                    }
+
+                    flush();
+                }
+            } finally {
+                $stream->release($userId);
+            }
+        });
+    }
+
+    private static function initialsOf(string $value): string
+    {
+        $parts = preg_split('/[\s._-]+/', trim($value)) ?: [];
+        $letters = '';
+
+        foreach (array_slice($parts, 0, 2) as $part) {
+            if ($part === '') {
+                continue;
+            }
+
+            $letters .= mb_strtoupper(mb_substr($part, 0, 1));
+        }
+
+        return $letters === '' ? 'SV' : $letters;
+    }
+
+    private static function percent(float $value): string
+    {
+        return number_format($value, 1, ',', '.') . '%';
+    }
+
+    private static function humanizeUptime(mixed $seconds): string
+    {
+        if (!is_int($seconds) && !is_float($seconds)) {
+            return 'tempo desconhecido';
+        }
+
+        $seconds = (int) $seconds;
+
+        if ($seconds <= 0) {
+            return 'tempo desconhecido';
+        }
+
+        $days = intdiv($seconds, 86400);
+        $hours = intdiv($seconds % 86400, 3600);
+        $minutes = intdiv($seconds % 3600, 60);
+
+        if ($days > 0) {
+            return $days . ' dia' . ($days > 1 ? 's' : '') . ' e ' . $hours . ' h';
+        }
+
+        if ($hours > 0) {
+            return $hours . ' h e ' . $minutes . ' min';
+        }
+
+        return $minutes . ' min';
+    }
+
     /**
      * @return list<array{label: string, value: string, hint?: string, progress?: int}>
      */
     private function statusCards(): array
     {
-        $activeSessions = (int) $this->database->fetchValue(
-            'SELECT COUNT(*) FROM sessions WHERE expires_at > :now',
-            ['now' => gmdate('Y-m-d H:i:s')]
-        );
-
-        $events = (int) $this->database->fetchValue('SELECT COUNT(*) FROM audit_logs');
+        $counters = $this->counters();
 
         return [
-            ['label' => 'Sessões ativas', 'value' => (string) $activeSessions, 'hint' => 'agora'],
-            ['label' => 'Contas', 'value' => (string) $this->auth->countUsers(), 'hint' => 'com acesso ao painel'],
-            ['label' => 'Eventos de auditoria', 'value' => (string) $events, 'hint' => 'registrados'],
+            ['label' => 'Sessões ativas', 'value' => (string) $counters['sessions'], 'hint' => 'agora', 'metric' => 'sessions'],
+            ['label' => 'Contas', 'value' => (string) $counters['users'], 'hint' => 'com acesso ao painel', 'metric' => 'users'],
+            ['label' => 'Eventos de auditoria', 'value' => (string) $counters['events'], 'hint' => 'registrados', 'metric' => 'events'],
         ];
     }
 
@@ -724,10 +1184,15 @@ final class Application
     }
 
     /**
-     * @param array{user?: User|null, groups?: list<array<string, mixed>>, breadcrumb?: list<array{label: string, href?: string}>, activeId?: ?string, csrf?: string, version?: string, runtime?: string, host?: string, hostSpec?: string} $context
+     * @param array{user?: User|null, groups?: list<array<string, mixed>>, breadcrumb?: list<array{label: string, href?: string}>, activeId?: ?string, csrf?: string, version?: string, runtime?: string, host?: string, hostSpec?: string, resource?: array<string, mixed>|null} $context
      */
-    private function render(string $navId, string $title, string $content): Response
-    {
+    private function render(
+        string $navId,
+        string $title,
+        string $content,
+        ?string $resource = null,
+        ?string $resourceTab = null,
+    ): Response {
         $navigation = new Navigation($this->gate, $this->user?->role);
         $item = $navigation->find($navId);
 
@@ -735,6 +1200,17 @@ final class Application
 
         if ($item !== null) {
             $breadcrumb[] = ['label' => (string) $item['label']];
+        }
+
+        $resourceContext = null;
+
+        if ($resource !== null && $resourceTab !== null) {
+            $resourceContext = $this->hostResourceContext($resourceTab);
+            $tab = $navigation->findTab($resource, $resourceTab);
+
+            if ($tab !== null) {
+                $breadcrumb[] = ['label' => (string) $tab['label']];
+            }
         }
 
         return Response::html(View::layout($title, $content, [
@@ -747,6 +1223,7 @@ final class Application
             'runtime' => self::isWorkerMode() ? 'worker' : 'clássico',
             'host' => (string) gethostname(),
             'hostSpec' => ' • porta ' . $this->config->port,
+            'resource' => $resourceContext,
         ]));
     }
 
