@@ -11,6 +11,11 @@ readonly FRANKENPHP_X86_SHA256="${FRANKENPHP_X86_SHA256:-b397b0375ae89679ff1fa5a
 readonly FRANKENPHP_ARM_SHA256="${FRANKENPHP_ARM_SHA256:-3ff15c7ea881143cbdfe5cf8647abfcbb038cead0dc3829b0e34a07f0245f8a4}"
 readonly PANEL_PORT="${PANEL_PORT:-8080}"
 
+if [[ ! "$PANEL_PORT" =~ ^[0-9]+$ ]] || (( 10#$PANEL_PORT < 1 || 10#$PANEL_PORT > 65535 )); then
+    echo "Erro: PANEL_PORT inválida: $PANEL_PORT" >&2
+    exit 1
+fi
+
 die() {
     echo "Erro: $*" >&2
     exit 1
@@ -42,7 +47,7 @@ detect_os() {
 install_packages() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y ca-certificates curl git sqlite3 ufw tar jq rsync cron util-linux iproute2 composer
+    apt-get install -y ca-certificates curl git sqlite3 ufw tar jq rsync cron util-linux iproute2 composer unzip openssh-client
 
     if ! command -v docker >/dev/null 2>&1; then
         apt-get install -y docker.io
@@ -102,11 +107,11 @@ download_panel() {
         archive_name="vpsadmin-${PANEL_REF}.tar.gz"
         url="https://github.com/${PANEL_REPO}/releases/download/${PANEL_REF}"
         archive="$work_dir/$archive_name"
-        if ! curl -fsSL "$url/$archive_name" -o "$archive"; then
+        if ! curl -fsSL --retry 3 --retry-delay 2 "$url/$archive_name" -o "$archive"; then
             rm -rf "$work_dir"
             die "não foi possível baixar o artefato do release ${PANEL_REF}"
         fi
-        if ! curl -fsSL "$url/SHA256SUMS" -o "$work_dir/SHA256SUMS"; then
+        if ! curl -fsSL --retry 3 --retry-delay 2 "$url/SHA256SUMS" -o "$work_dir/SHA256SUMS"; then
             rm -rf "$work_dir"
             die "não foi possível baixar o checksum do release ${PANEL_REF}"
         fi
@@ -128,7 +133,7 @@ download_panel() {
     else
         archive="$work_dir/source.tar.gz"
         url="https://github.com/${PANEL_REPO}/archive/${PANEL_REF}.tar.gz"
-        if ! curl -fsSL "$url" -o "$archive"; then
+        if ! curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$archive"; then
             rm -rf "$work_dir"
             die "não foi possível baixar o código na referência ${PANEL_REF}"
         fi
@@ -189,7 +194,7 @@ download_frankenphp() {
     temporary="$(mktemp)"
     local url="https://github.com/php/frankenphp/releases/download/${FRANKENPHP_VERSION}/${asset}"
 
-    curl -fsSL "$url" -o "$temporary"
+    curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$temporary"
     chmod 0755 "$temporary"
 
     local actual
@@ -210,11 +215,45 @@ download_frankenphp() {
         || die "o FrankenPHP precisa disponibilizar proc_open para o console restrito"
 }
 
+stop_panel_services() {
+    # Uma reinstalação encontra as próprias portas ocupadas; parar os serviços
+    # do painel antes da checagem mantém o instalador idempotente sem mascarar
+    # conflitos com outros processos.
+    systemctl stop vps-panel-console.service vps-panel.service 2>/dev/null || true
+}
+
 check_port() {
     local port="$1"
-    if command -v ss >/dev/null 2>&1 && ss -ltn "( sport = :${port} )" | tail -n +2 | grep -q .; then
+    if command -v ss >/dev/null 2>&1 && ss -H -ltn "( sport = :${port} )" | grep -q .; then
         die "porta ${port} ocupada; a instalação não irá substituir o proxy existente"
     fi
+}
+
+configure_firewall() {
+    if ! command -v ufw >/dev/null 2>&1; then
+        return
+    fi
+    if ufw allow "${PANEL_PORT}/tcp" >/dev/null 2>&1; then
+        echo "UFW: porta ${PANEL_PORT}/tcp liberada"
+    else
+        echo "Aviso: não foi possível liberar a porta ${PANEL_PORT}/tcp no UFW." >&2
+    fi
+}
+
+wait_for_panel() {
+    local url="http://127.0.0.1:${PANEL_PORT}/health"
+    local attempts=30
+    while (( attempts > 0 )); do
+        if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+        attempts=$((attempts - 1))
+    done
+    echo "Erro: o painel não respondeu em ${url}." >&2
+    systemctl --no-pager --lines=80 status vps-panel.service >&2 || true
+    journalctl -u vps-panel.service -n 80 --no-pager >&2 || true
+    return 1
 }
 
 install_config() {
@@ -224,7 +263,7 @@ install_config() {
     console_service_file="$(mktemp)"
 
     sed \
-        -e "s#^127\\.0\\.0\\.1:8080 #127.0.0.1:${PANEL_PORT} #" \
+        -e "s#^:8080 #:${PANEL_PORT} #" \
         -e "s#/opt/vps-panel#$PANEL_DIR#g" \
         "$PANEL_DIR/config/Caddyfile" > "$caddyfile"
 
@@ -246,23 +285,42 @@ install_config() {
 
 install_composer_dependencies() {
     local frankenphp="/usr/local/bin/vps-panel-frankenphp"
+    local composer_bin="/usr/bin/composer"
+    if [[ ! -f "$composer_bin" ]]; then
+        composer_bin="$(command -v composer || true)"
+    fi
+    [[ -n "$composer_bin" ]] || die "Composer não encontrado; instale o pacote composer"
     set_panel_permissions
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/vendor"
     runuser -u "$PANEL_USER" -- test -w "$PANEL_DIR/vendor" \
         || die "o usuário $PANEL_USER não pode escrever em $PANEL_DIR/vendor"
     runuser -u "$PANEL_USER" -- env HOME="$PANEL_DIR" \
-        "$frankenphp" php-cli /usr/bin/composer \
+        "$frankenphp" php-cli "$composer_bin" \
         --working-dir="$PANEL_DIR" install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 }
 
 install_wrapper() {
     install -m 0750 -o root -g root "$PANEL_DIR/bin/panel-wrapper.sh" /usr/local/bin/panel-wrapper
 
-    local ssh_user="${PANEL_SSH_USER:-${SUDO_USER:-}}"
-    if [[ -n "$ssh_user" && "$ssh_user" != "root" ]] && getent passwd "$ssh_user" >/dev/null; then
+    local ssh_user=""
+    if [[ -n "${PANEL_SSH_USER:-}" ]]; then
+        ssh_user="$PANEL_SSH_USER"
+        getent passwd "$ssh_user" >/dev/null \
+            || die "PANEL_SSH_USER não existe: $ssh_user"
+    elif [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        ssh_user="$SUDO_USER"
+    else
+        # Instalações feitas diretamente como root não têm SUDO_USER. Usa o
+        # primeiro usuário humano com shell válido; em último caso, root.
+        ssh_user="$(awk -F: '$3 >= 1000 && $3 < 65534 && $7 !~ /(nologin|false)$/ { print $1; exit }' /etc/passwd)"
+        ssh_user="${ssh_user:-root}"
+    fi
+
+    if [[ -n "$ssh_user" ]] && getent passwd "$ssh_user" >/dev/null; then
         printf '%s\n' "$ssh_user" > "$PANEL_CONFIG_DIR/ssh-user"
         chmod 0640 "$PANEL_CONFIG_DIR/ssh-user"
         chown root:"$PANEL_USER" "$PANEL_CONFIG_DIR/ssh-user"
+        echo "Gerenciamento de chaves SSH habilitado para o usuário: $ssh_user"
     fi
 
     cat > /etc/sudoers.d/panel-wrapper <<'EOF'
@@ -293,18 +351,24 @@ main() {
     set_panel_permissions
     download_frankenphp
     install_composer_dependencies
+    stop_panel_services
     check_port "$PANEL_PORT"
     check_port 8081
     install_config
     install_wrapper
     install_maintenance_cron
+    configure_firewall
 
     systemctl daemon-reload
     systemctl enable --now vps-panel.service
     systemctl enable --now vps-panel-console.service
+    wait_for_panel
+
+    local primary_ip
+    primary_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
 
     echo "VPS Admin instalado em $PANEL_DIR"
-    echo "Painel disponível em http://127.0.0.1:${PANEL_PORT}"
+    echo "Painel disponível em http://${primary_ip:-127.0.0.1}:${PANEL_PORT}"
 }
 
 main "$@"

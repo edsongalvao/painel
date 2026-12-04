@@ -10,13 +10,13 @@ bash bin/verify-release.sh
 
 O verificador cobre a sintaxe PHP e Shell, valida o manifesto Composer, audita dependências e executa os verificadores das Fases 2–11. Se encontrar `visudo` e a configuração instalada, também executa `visudo -cf`.
 
-Por padrão, o verificador exige PHP 8.4 exato, a versão mínima suportada. Para uma verificação de desenvolvimento em outra versão da série 8.x:
+O verificador aceita PHP 8.4 ou superior (série 8.x) e, quando disponível, usa automaticamente o PHP embutido em `/usr/local/bin/vps-panel-frankenphp`. Para forçar outro binário:
 
 ```bash
-PANEL_RELEASE_ALLOW_NON_84_PHP=1 bash bin/verify-release.sh
+PHP_BIN=/usr/local/bin/vps-panel-frankenphp bash bin/verify-release.sh
 ```
 
-Essa opção permite validar o código em PHP 8.5/8.6, mas não substitui a validação final em PHP 8.4 (versão mínima). Ubuntu 22.04/24.04, Debian 12, Caddy/FrankenPHP, `visudo`, instalação real, idempotência e testes de memória precisam ser verificados em hosts Linux compatíveis; a validação local não os simula.
+A validação final deve cobrir a versão mínima (PHP 8.4) e a versão embutida no FrankenPHP fixado. Ubuntu 22.04/24.04, Debian 12, Caddy/FrankenPHP, `visudo`, instalação real, idempotência e testes de memória precisam ser verificados em hosts Linux compatíveis; a validação local não os simula.
 
 ## Preparar artefato
 

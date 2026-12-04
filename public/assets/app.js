@@ -7,28 +7,16 @@ document.addEventListener('DOMContentLoaded', () => {
         event.preventDefault();
       }
     });
-    document.querySelector('[data-log-stream]')?.addEventListener('click', () => {
-      window.startLogStream();
-    });
   });
 
   document.querySelectorAll('[data-sidebar-toggle]').forEach((button) => {
     button.addEventListener('click', () => {
       document.querySelector('.sidebar')?.classList.toggle('open');
     });
+  });
 
-    const overview = document.querySelector('#overview');
-    if (overview) {
-      const source = new EventSource('/events/metrics');
-      source.addEventListener('metric', () => {
-        htmx.trigger(overview, 'metrics-refresh');
-      });
-      source.addEventListener('error', () => {
-        window.setTimeout(() => {
-          htmx.trigger(overview, 'metrics-retry');
-        }, 5000);
-      });
-    }
+  document.querySelector('[data-log-stream]')?.addEventListener('click', () => {
+    window.startLogStream();
   });
 
   let activeLogSource = null;

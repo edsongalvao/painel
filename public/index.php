@@ -11,7 +11,7 @@ if ($path === '/health') {
     if ($method !== 'GET') {
         http_response_code(405);
         header('Allow: GET');
-        exit;
+        return;
     }
     header('Content-Type: application/json');
     echo json_encode([
@@ -22,6 +22,7 @@ if ($path === '/health') {
     return;
 }
 
+try {
 $database = new \Panel\Database\Database();
 $database->migrate();
 $sessionManager = new \Panel\Security\SessionManager($database, $_SERVER);
@@ -35,14 +36,14 @@ $metrics = new \Panel\Telemetry\MetricsService();
 
 $redirect = static function (string $location): never {
     header('Location: ' . $location);
-    exit;
+    throw new \Panel\Http\RequestHalt();
 };
 
 $json = static function (array $payload, int $status = 200): never {
     http_response_code($status);
     header('Content-Type: application/json');
     echo json_encode($payload, JSON_UNESCAPED_SLASHES);
-    exit;
+    throw new \Panel\Http\RequestHalt();
 };
 
 $requireCsrf = static function () use ($sessionManager, $session, $json): void {
@@ -53,6 +54,9 @@ $requireCsrf = static function () use ($sessionManager, $session, $json): void {
 };
 
 $describeFailure = static function (Throwable $exception, string $context): array {
+    if ($exception instanceof \Panel\Http\RequestHalt) {
+        throw $exception;
+    }
     if ($exception instanceof InvalidArgumentException || $exception instanceof DomainException) {
         return [
             'status' => 400,
@@ -80,7 +84,7 @@ if ($path === '/setup' && $method === 'GET') {
     echo '<label class="field">E-mail<input type="email" name="email" required></label>';
     echo '<label class="field">Senha<input type="password" name="password" minlength="12" maxlength="72" required></label>';
     echo '<button class="button" type="submit" style="margin-top:16px">Criar administrador</button></form></main></body></html>';
-    exit;
+    return;
 }
 
 if ($path === '/setup' && $method === 'POST') {
@@ -97,7 +101,7 @@ if ($path === '/setup' && $method === 'POST') {
         $failure = $describeFailure($exception, 'initial setup');
         http_response_code($failure['status']);
         echo htmlspecialchars($failure['message'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        exit;
+        return;
     }
 }
 
@@ -113,7 +117,7 @@ if ($path === '/login' && $method === 'GET') {
     echo '<label class="field">E-mail<input type="email" name="email" required></label>';
     echo '<label class="field">Senha<input type="password" name="password" required></label>';
     echo '<button class="button" type="submit" style="margin-top:16px">Entrar</button></form></main></body></html>';
-    exit;
+    return;
 }
 
 if ($path === '/login' && $method === 'POST') {
@@ -125,7 +129,7 @@ if ($path === '/login' && $method === 'POST') {
     if ($loggedIn === null) {
         http_response_code(401);
         echo 'Credenciais inválidas.';
-        exit;
+        return;
     }
     $session = $sessionManager->bindUser($session, (int) $loggedIn['id']);
     $audit->record((int) $loggedIn['id'], 'auth.login', 'session', $session['ip_address']);
@@ -164,7 +168,7 @@ if ($path === '/api/access' && $method === 'GET') {
 if ($path === '/partial/overview' && $method === 'GET') {
     if ($user === null || !$gate->allows($user, 'telemetry.view')) {
         http_response_code(401);
-        exit;
+        return;
     }
     $metric = $metrics->read();
     $database->recordMetric($metric);
@@ -178,7 +182,7 @@ if ($path === '/partial/overview' && $method === 'GET') {
     echo '<article class="card"><div class="card-title">Disco</div><div class="metric">' . number_format($metric['disk_used_gb'], 1) . ' GB</div><div class="muted' . ($diskAlert ? ' style="color:var(--warning)"' : '') . '">' . number_format($metric['disk_percent'], 1) . '% utilizado</div></article>';
     echo '<article class="card"><div class="card-title">Status</div><div class="metric status"><span class="status-dot"></span>Online</div><div class="muted">SWAP: ' . number_format($metric['swap_percent'], 1) . '%</div></article>';
     echo '</div>';
-    exit;
+    return;
 }
 
 if ($path === '/api/metrics' && $method === 'GET') {
@@ -281,7 +285,7 @@ if ($path === '/deploy' && $method === 'POST') {
             $failure = $describeFailure($exception, 'application deployment');
             http_response_code($failure['status']);
             echo htmlspecialchars($failure['message'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            exit;
+            return;
         }
 }
 
@@ -479,7 +483,7 @@ if ($path === '/events/logs' && $method === 'GET') {
     if ($user === null || !$gate->allows($user, 'logs.view')) {
         http_response_code(403);
         echo "event: error\ndata: forbidden\n\n";
-        exit;
+        return;
     }
     header('Content-Type: text/event-stream');
     header('Cache-Control: no-cache');
@@ -519,7 +523,7 @@ if ($path === '/events/logs' && $method === 'GET') {
         flush();
         sleep(5);
     }
-    exit;
+    return;
 }
 
 if ($path === '/api/diagnostics' && $method === 'GET') {
@@ -541,12 +545,12 @@ if ($path === '/events/metrics' && $method === 'GET') {
     if ($user === null || !$gate->allows($user, 'telemetry.view')) {
         http_response_code(403);
         echo "event: error\ndata: forbidden\n\n";
-        exit;
+        return;
     }
     if (!$metrics->acquireSubscriber()) {
         http_response_code(503);
         echo "event: error\ndata: subscriber-limit\n\n";
-        exit;
+        return;
     }
 
     header('Content-Type: text/event-stream');
@@ -579,7 +583,7 @@ if ($path === '/events/metrics' && $method === 'GET') {
         sleep(4);
     }
     $metrics->releaseSubscriber();
-    exit;
+    return;
 }
 
 if ($path === '/admin') {
@@ -589,7 +593,7 @@ if ($path === '/admin') {
     if (!$gate->allows($user, 'telemetry.view')) {
         http_response_code(403);
         echo 'Acesso negado';
-        exit;
+        return;
     }
     header('Content-Type: text/html; charset=UTF-8');
     $email = htmlspecialchars($user['email'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -774,7 +778,7 @@ HTML;
 </body>
 </html>
 HTML;
-    exit;
+    return;
 }
 
 header('Content-Type: text/html; charset=UTF-8');
@@ -793,3 +797,22 @@ header('Content-Type: text/html; charset=UTF-8');
     </main>
 </body>
 </html>
+<?php
+} catch (\Panel\Http\RequestHalt) {
+    // A resposta (redirect, JSON ou encerramento antecipado) já foi emitida.
+} catch (\Throwable $exception) {
+    $reference = bin2hex(random_bytes(8));
+    error_log(sprintf(
+        'Panel failure [%s]: %s: %s in %s:%d',
+        $reference,
+        $exception::class,
+        $exception->getMessage(),
+        $exception->getFile(),
+        $exception->getLine()
+    ));
+    if (!headers_sent()) {
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=UTF-8');
+    }
+    echo 'Falha interna. Referência: ' . $reference;
+}

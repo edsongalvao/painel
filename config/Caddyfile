@@ -1,4 +1,6 @@
 {
+    admin off
+
     servers {
         trusted_proxies static private_ranges
     }
@@ -16,7 +18,7 @@
     }
 }
 
-127.0.0.1:8080 {
+:8080 {
     header {
         -Server
         X-Content-Type-Options nosniff

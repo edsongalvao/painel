@@ -103,7 +103,7 @@ O FrankenPHP será executado em Worker mode sob `systemd`, com usuário sem priv
 
 ## 7. Decisões Pendentes
 
-1. **Exposição e TLS do painel:** Definir se o Caddy integrado do FrankenPHP será responsável por TLS e portas 80/443 ou se o painel será servido atrás de um proxy existente. A escolha deve orientar o padrão do `install.sh`, os arquivos de configuração e as instruções de firewall.
+1. **Exposição e TLS do painel:** Decidido que o Caddy integrado do FrankenPHP publica o painel em `0.0.0.0:8080` (HTTP) e que o instalador libera `8080/tcp` no UFW. TLS e portas 80/443 permanecem opcionais e podem ser fornecidos por um proxy reverso confiável; o instalador não substitui proxies existentes.
 2. **Distribuição do runtime:** Definir o mecanismo oficial de instalação e atualização do binário/imagem FrankenPHP e a política de atualização de versão. A implementação deve manter versões fixadas e validação de integridade, sem baixar uma versão flutuante em cada inicialização.
 3. **Entrega dos assets de frontend:** Definir se Tailwind CSS, Alpine.js e HTMX serão empacotados com o projeto ou servidos por CDN. A escolha deve atender à operação de VPS sem build e considerar disponibilidade sem acesso externo.
 
@@ -111,4 +111,4 @@ O FrankenPHP será executado em Worker mode sob `systemd`, com usuário sem priv
 
 ## 8. Recomendação Técnica
 
-Para o MVP, executar FrankenPHP em modo clássico como unidade `systemd`, com usuário dedicado, configuração Caddy separada do código público e diretório de dados protegido. Manter o worker mode desabilitado até que testes provem compatibilidade com sessões, SQLite, logs, auditoria e gerenciamento de conexões. Tratar o proxy de aplicações e o servidor HTTP do painel como responsabilidades distintas, com verificação explícita de conflito de portas.
+Executar FrankenPHP em Worker mode como unidade `systemd`, com usuário dedicado, configuração Caddy separada do código público e diretório de dados protegido. O front controller não pode usar `exit()`/`die()`, pois em Worker mode isso encerra o processo do worker; o controle é devolvido ao loop com `return` e uma exceção interna de encerramento de requisição. Sessões, CSRF e auditoria são persistidos no SQLite para sobreviver à reutilização do worker. Tratar o proxy de aplicações e o servidor HTTP do painel como responsabilidades distintas, com verificação explícita de conflito de portas.

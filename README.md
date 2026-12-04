@@ -14,7 +14,7 @@ Painel administrativo single-node para Ubuntu 22.04/24.04 LTS e Debian 12.
 
 ## Instalação
 
-Durante a instalação, o usuário não-root que invocou `sudo` será o alvo padrão do gerenciamento de chaves públicas. Para selecionar outro usuário existente, defina `PANEL_SSH_USER` antes de executar o instalador.
+Durante a instalação, o usuário não-root que invocou `sudo` será o alvo padrão do gerenciamento de chaves públicas. Quando o instalador roda diretamente como `root`, ele usa o primeiro usuário humano com shell válido e, se não houver, o próprio `root`. Para selecionar outro usuário existente, defina `PANEL_SSH_USER` antes de executar o instalador.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/edsongalvao/painel/main/deploy/install.sh | sudo -E bash
@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/edsongalvao/painel/main/deploy/inst
 
 Esse comando usa `main`, uma referência mutável apropriada para instalação de desenvolvimento. Para produção, fixe uma tag estável conforme [docs/release.md](docs/release.md).
 
-O padrão serve o painel em `127.0.0.1:8080`. O instalador não altera Caddy/Nginx ou certificados existentes.
+O padrão serve o painel em todas as interfaces na porta `8080`. O instalador libera `8080/tcp` no UFW quando ele está instalado e não altera Caddy/Nginx ou certificados existentes de outros serviços. Como a exposição padrão é HTTP sem TLS, use senha forte e restrinja o acesso pela firewall do provedor quando possível; para produção, publique o painel atrás de um proxy TLS confiável.
 
 > **Privilégio Docker:** o processo do painel recebe acesso ao grupo `docker` para operar containers e executar manutenção. Acesso ao socket Docker equivale, na prática, a privilégio de root na VPS; restrinja o acesso ao painel e ao servidor.
 
@@ -51,7 +51,7 @@ Atualização, rollback e preparação de artefatos versionados estão descritos
 
 ## Console WebSocket
 
-O console usa xterm.js 5.5.0 e addon-fit 0.10.0 locais e um serviço Ratchet separado, acessível somente em `127.0.0.1:8081` e encaminhado pelo Caddy em `/console/ws`. O HTTP do painel também escuta apenas em loopback por padrão; exponha-o por um proxy TLS confiável. O serviço exige cookie de sessão válido, papel `admin`, validação de `Origin` e reautenticação com senha; cada conexão expira após 15 minutos e é encerrada ao invalidar a sessão ou fazer logout. Início, fim, tentativas falhas e comandos são registrados em `audit_logs`.
+O console usa xterm.js 5.5.0 e addon-fit 0.10.0 locais e um serviço Ratchet separado, acessível somente em `127.0.0.1:8081` e encaminhado pelo Caddy em `/console/ws`. O HTTP do painel escuta em todas as interfaces na porta configurada, enquanto o WebSocket permanece restrito ao loopback. O serviço exige cookie de sessão válido, papel `admin`, validação de `Origin` e reautenticação com senha; cada conexão expira após 15 minutos e é encerrada ao invalidar a sessão ou fazer logout. Início, fim, tentativas falhas e comandos são registrados em `audit_logs`.
 
 O console **não é um shell arbitrário**. A lista permitida é `help`, `clear`, `uptime`, `df -h`, `free -h`, `docker ps`, `docker stats` e `systemctl is-active vps-panel.service`; comandos são executados com argumentos fixos, sem shell, limite de 10 segundos e saída limitada. O instalador disponibiliza o serviço `vps-panel-console.service` e instala dependências PHP via Composer.
 
