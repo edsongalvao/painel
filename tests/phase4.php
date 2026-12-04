@@ -477,9 +477,12 @@ $assert('as abas implementadas apontam para rotas reais', ($tabs[1]['href'] ?? '
 $assert('abas futuras ficam desabilitadas', ($tabs[3]['enabled'] ?? true) === false);
 $assert('aba é encontrada pelo id', ($navigation->findTab(Navigation::RESOURCE_HOST, 'host-metrics')['href'] ?? '') === '/host/metricas');
 $assert('aba inexistente devolve null', $navigation->findTab(Navigation::RESOURCE_HOST, 'inexistente') === null);
+$assert('admin vê a aba de variáveis', $navigation->findTab(Navigation::RESOURCE_HOST, 'host-variables') !== null);
 
-$operatorTabs = (new Navigation(new GateService(), GateService::ROLE_OPERATOR))->resourceTabs(Navigation::RESOURCE_HOST);
-$assert('operator mantém as abas do host', count($operatorTabs) === 8);
+$operatorNavigation = new Navigation(new GateService(), GateService::ROLE_OPERATOR);
+$operatorTabs = $operatorNavigation->resourceTabs(Navigation::RESOURCE_HOST);
+$assert('operator mantém as abas de leitura do host', count($operatorTabs) === 7, 'abas: ' . count($operatorTabs));
+$assert('operator não vê a aba de variáveis', $operatorNavigation->findTab(Navigation::RESOURCE_HOST, 'host-variables') === null);
 
 echo "\nTelas e rotas\n";
 

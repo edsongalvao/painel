@@ -253,6 +253,27 @@ fora do Windows — e o fluxo completo pelo CLI, com a chave em `0600`, o store 
 Ficam pendentes os dois itens de deploy, que dependem do wizard: evitar `.env`
 persistente e injetar as variáveis no processo de deploy sem incluí-las no YAML.
 
+A tela de variáveis é a aba **Variáveis** do drill-down do servidor
+(`/host/variaveis`), com o contador `0/200` no cabeçalho. O HTML nunca traz o
+valor em claro: a lista chega mascarada, e o texto só é pedido no navegador, um
+valor por vez, por um `POST` com CSRF que responde a quem tem a permissão de
+configuração. A revelação, a cópia, a colagem de `.env` e a gravação passam
+sempre pelo servidor, que cifra antes de tocar o disco — o valor em claro não
+passa pelo painel em nenhum momento.
+
+A tela traz a busca, `Mostrar` (revela todas e vira `Ocultar`), `Copiar tudo`
+(leva o bloco `.env` completo), `Colar .env` (aceita `CHAVE=valor`, `export`,
+aspas e comentários, com a mesma regra de comentário inline do Compose) e
+`Adicionar`. As variáveis do build ficam num disclosure, à parte: elas têm
+precedência e não são editáveis ali. `Remover todas` fica na zona de perigo, e
+a aba só aparece para quem tem `settings.manage` — o operador recebe 403 na
+tela e na API.
+
+Validado na VPS real (Debian 12, FrankenPHP v1.14.1, PHP 8.6): `tests/phase6.php`
+com **132 verificações e 0 falhas**, o fluxo completo pela API (gravar, revelar,
+colar, excluir, limpar) e a tela conferida no navegador — contador em `3/200`,
+tabela mascarada e o store em `0600` sem nenhum texto claro.
+
 ## Fase 7 — Docker e bancos
 
 - [ ] Implementar provisionamento PostgreSQL

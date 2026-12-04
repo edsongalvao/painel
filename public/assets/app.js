@@ -170,6 +170,220 @@
 		open();
 	}
 
+	/**
+	 * Painel de variáveis de ambiente.
+	 *
+	 * O servidor entrega a lista mascarada. O valor em claro chega ao navegador
+	 * só quando o administrador pede a revelação, e a resposta nunca é
+	 * gravada em disco pelo painel: o store grava cifrado.
+	 */
+	function variablesPanel() {
+		var panel = document.querySelector('[data-env-panel]');
+
+		if (!panel) {
+			return;
+		}
+
+		var mask = '••••••••';
+
+		function token() {
+			var meta = document.querySelector('meta[name="csrf-token"]');
+
+			return meta ? (meta.getAttribute('content') || '') : '';
+		}
+
+		function post(url, body) {
+			var data = new FormData();
+
+			data.append('_token', token());
+
+			Object.keys(body || {}).forEach(function (key) {
+				data.append(key, body[key]);
+			});
+
+			return fetch(url, {
+				method: 'POST',
+				body: data,
+				credentials: 'same-origin',
+				headers: { 'X-Requested-With': 'XMLHttpRequest' }
+			}).then(function (response) {
+				return response.json().catch(function () {
+					return { status: 'error', message: 'Resposta inesperada do servidor.' };
+				});
+			});
+		}
+
+		function inputFor(name) {
+			return panel.querySelector('[data-env-value][data-name="' + name + '"]');
+		}
+
+		function reveal(name, value) {
+			var input = inputFor(name);
+
+			if (!input) {
+				return;
+			}
+
+			input.value = value;
+			input.setAttribute('data-env-revealed', '1');
+		}
+
+		function maskAll() {
+			var inputs = panel.querySelectorAll('[data-env-value]');
+
+			for (var index = 0; index < inputs.length; index++) {
+				inputs[index].value = mask;
+				inputs[index].removeAttribute('data-env-revealed');
+			}
+		}
+
+		function filter(term) {
+			var needle = (term || '').toLowerCase();
+			var rows = panel.querySelectorAll('[data-env-row]');
+
+			for (var index = 0; index < rows.length; index++) {
+				var name = (rows[index].getAttribute('data-name') || '').toLowerCase();
+				rows[index].hidden = needle !== '' && name.indexOf(needle) === -1;
+			}
+		}
+
+		panel.addEventListener('click', function (event) {
+			var revealButton = event.target.closest('[data-env-reveal]');
+
+			if (revealButton) {
+				var name = revealButton.getAttribute('data-name') || '';
+
+				post('/api/variables/reveal', { name: name }).then(function (payload) {
+					if (payload.status === 'ok') {
+						reveal(name, payload.value);
+					}
+				});
+
+				return;
+			}
+
+			var copyButton = event.target.closest('[data-env-copy]');
+
+			if (copyButton) {
+				var copyName = copyButton.getAttribute('data-name') || '';
+
+				post('/api/variables/reveal', { name: copyName }).then(function (payload) {
+					if (payload.status === 'ok') {
+						copyToClipboard(payload.value);
+					}
+				});
+
+				return;
+			}
+
+			if (event.target.closest('[data-env-reveal-all]')) {
+				var toggle = event.target.closest('[data-env-reveal-all]');
+
+				if (toggle.getAttribute('data-env-shown') === '1') {
+					maskAll();
+					toggle.setAttribute('data-env-shown', '0');
+					toggle.textContent = 'Mostrar';
+
+					return;
+				}
+
+				post('/api/variables/reveal-all', {}).then(function (payload) {
+					if (payload.status !== 'ok') {
+						return;
+					}
+
+					Object.keys(payload.variables || {}).forEach(function (name) {
+						reveal(name, payload.variables[name]);
+					});
+
+					toggle.setAttribute('data-env-shown', '1');
+					toggle.textContent = 'Ocultar';
+				});
+
+				return;
+			}
+
+			if (event.target.closest('[data-env-copy-all]')) {
+				post('/api/variables/reveal-all', {}).then(function (payload) {
+					if (payload.status === 'ok') {
+						copyToClipboard(payload.env || '');
+					}
+				});
+
+				return;
+			}
+
+			var deleteButton = event.target.closest('[data-env-delete]');
+
+			if (deleteButton) {
+				var deleteName = deleteButton.getAttribute('data-name') || '';
+
+				if (!window.confirm('Remover a variável ' + deleteName + '?')) {
+					return;
+				}
+
+				post('/api/variables/delete', { name: deleteName }).then(function (payload) {
+					if (payload.status === 'ok') {
+						window.location.reload();
+					}
+				});
+
+				return;
+			}
+
+			if (event.target.closest('[data-env-clear]')) {
+				if (!window.confirm('Remover todas as variáveis cifradas?')) {
+					return;
+				}
+
+				post('/api/variables/clear', {}).then(function (payload) {
+					if (payload.status === 'ok') {
+						window.location.reload();
+					}
+				});
+			}
+		});
+
+		panel.addEventListener('submit', function (event) {
+			var saveForm = event.target.closest('[data-env-save-form]');
+
+			if (saveForm) {
+				event.preventDefault();
+
+				var name = (saveForm.querySelector('[name="name"]') || {}).value || '';
+				var value = (saveForm.querySelector('[name="value"]') || {}).value || '';
+
+				post('/api/variables/save', { name: name, value: value }).then(function (payload) {
+					if (payload.status === 'ok') {
+						window.location.reload();
+					}
+				});
+
+				return;
+			}
+
+			var pasteForm = event.target.closest('[data-env-paste-form]');
+
+			if (pasteForm) {
+				event.preventDefault();
+
+				var content = (pasteForm.querySelector('[name="content"]') || {}).value || '';
+
+				post('/api/variables/paste', { content: content }).then(function (payload) {
+					if (payload.status === 'ok') {
+						window.location.reload();
+					}
+				});
+			}
+		});
+
+		panel.addEventListener('input', function (event) {
+			if (event.target.matches('[data-env-search]')) {
+				filter(event.target.value);
+			}
+		});
+	}
+
 	document.addEventListener('DOMContentLoaded', function () {
 		applyTheme(currentTheme());
 

@@ -435,6 +435,16 @@ final class Application
         $this->router->get('/host', fn (): Response => $this->renderHostOverview(), GateService::PERMISSION_TELEMETRY_VIEW);
         $this->router->get('/host/metricas', fn (): Response => $this->renderHostMetrics(), GateService::PERMISSION_TELEMETRY_VIEW);
         $this->router->get('/host/servicos', fn (): Response => $this->renderHostServices(), GateService::PERMISSION_TELEMETRY_VIEW);
+        $this->router->get('/host/variaveis', fn (): Response => $this->renderHostVariables(), GateService::PERMISSION_SETTINGS_MANAGE);
+
+        // Variáveis de ambiente cifradas: leitura mascarada por padrão e
+        // revelação apenas sob pedido explícito.
+        $this->router->post('/api/variables/reveal', fn (Request $request): Response => $this->revealVariable($request), GateService::PERMISSION_SETTINGS_MANAGE);
+        $this->router->post('/api/variables/reveal-all', fn (Request $request): Response => $this->revealAllVariables($request), GateService::PERMISSION_SETTINGS_MANAGE);
+        $this->router->post('/api/variables/save', fn (Request $request): Response => $this->saveVariable($request), GateService::PERMISSION_SETTINGS_MANAGE);
+        $this->router->post('/api/variables/delete', fn (Request $request): Response => $this->deleteVariable($request), GateService::PERMISSION_SETTINGS_MANAGE);
+        $this->router->post('/api/variables/clear', fn (Request $request): Response => $this->clearVariables($request), GateService::PERMISSION_SETTINGS_MANAGE);
+        $this->router->post('/api/variables/paste', fn (Request $request): Response => $this->pasteVariables($request), GateService::PERMISSION_SETTINGS_MANAGE);
 
         $this->router->get(
             '/api/metrics',
@@ -914,6 +924,254 @@ final class Application
             . '</div>';
 
         return $this->render('host', 'Serviços do servidor', $content, Navigation::RESOURCE_HOST, 'host-services');
+    }
+
+    /**
+     * Tela de variáveis de ambiente.
+     *
+     * A lista chega ao HTML sempre mascarada: o texto claro é pedido no
+     * navegador, um valor por vez, e só a quem tem a permissão de
+     * configuração.
+     */
+    private function renderHostVariables(): Response
+    {
+        $header = $this->hostHeader($this->metrics->snapshot(), $this->services->all());
+
+        try {
+            $store = $this->envStore();
+        } catch (\Throwable $exception) {
+            $content = $header
+                . '<div class="mt-6">'
+                . Pages::alert(
+                    'As variáveis cifradas não estão disponíveis: ' . $exception->getMessage(),
+                    'danger'
+                )
+                . '</div>'
+                . '<div class="mt-4">'
+                . Pages::tabBar($this->hostTabs(), 'host-variables')
+                . '</div>';
+
+            return $this->render('host', 'Variáveis de ambiente', $content, Navigation::RESOURCE_HOST, 'host-variables');
+        }
+
+        $variables = [];
+
+        foreach ($store->masked() as $name => $value) {
+            $variables[] = ['name' => $name, 'value' => $value];
+        }
+
+        $content = $header
+            . '<div class="mt-6">'
+            . Pages::variablesPanel($variables, $store->count(), $store->limit(), $this->hostBuildVariables())
+            . '</div>'
+            . '<div class="mt-4">'
+            . Pages::tabBar($this->hostTabs(), 'host-variables')
+            . '</div>';
+
+        return $this->render('host', 'Variáveis de ambiente', $content, Navigation::RESOURCE_HOST, 'host-variables');
+    }
+
+    /**
+     * Variáveis de build: a configuração que vem com o painel.
+     *
+     * Não são segredos e não são editáveis na tela — por isso ficam num
+     * disclosure, à parte das variáveis cifradas.
+     *
+     * @return list<array{label: string, value: string}>
+     */
+    private function hostBuildVariables(): array
+    {
+        return [
+            ['label' => 'Versão do painel', 'value' => $this->version],
+            ['label' => 'Runtime', 'value' => self::isWorkerMode() ? 'FrankenPHP Worker' : 'FrankenPHP clássico'],
+            ['label' => 'PHP', 'value' => PHP_VERSION],
+            ['label' => 'Porta', 'value' => (string) $this->config->port],
+            ['label' => 'Cifra', 'value' => EnvCipher::ALGORITHM],
+            ['label' => 'Limite', 'value' => EnvStore::MAX_VARIABLES . ' variáveis'],
+        ];
+    }
+
+    /**
+     * Revela o valor de uma variável.
+     */
+    private function revealVariable(Request $request): Response
+    {
+        $name = (string) $request->post('name', '');
+
+        if (!EnvStore::isValidName($name)) {
+            return Response::json(['status' => 'error', 'message' => 'Nome de variável inválido.'], 422);
+        }
+
+        $store = $this->envStore();
+
+        if (!$store->has($name)) {
+            return Response::json(['status' => 'error', 'message' => 'Variável não encontrada.'], 404);
+        }
+
+        $this->audit->record(
+            $this->user?->id,
+            'variables.revealed',
+            $name,
+            $request->clientIp()
+        );
+
+        return Response::json([
+            'status' => 'ok',
+            'name' => $name,
+            'value' => $store->get($name),
+        ]);
+    }
+
+    /**
+     * Revela todas as variáveis de uma vez.
+     */
+    private function revealAllVariables(Request $request): Response
+    {
+        $store = $this->envStore();
+
+        $this->audit->record(
+            $this->user?->id,
+            'variables.revealed',
+            '*',
+            $request->clientIp()
+        );
+
+        $values = $store->all();
+
+        return Response::json([
+            'status' => 'ok',
+            'variables' => $values,
+            'env' => EnvStore::formatEnv($values),
+        ]);
+    }
+
+    /**
+     * Grava uma variável.
+     */
+    private function saveVariable(Request $request): Response
+    {
+        $name = (string) $request->post('name', '');
+        $value = (string) $request->post('value', '');
+
+        if (!EnvStore::isValidName($name)) {
+            return Response::json(['status' => 'error', 'message' => 'Nome de variável inválido.'], 422);
+        }
+
+        try {
+            $store = $this->envStore();
+            $store->set($name, $value);
+        } catch (\Throwable $exception) {
+            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+        }
+
+        $this->audit->record(
+            $this->user?->id,
+            'variables.saved',
+            $name,
+            $request->clientIp()
+        );
+
+        return Response::json([
+            'status' => 'ok',
+            'count' => $store->count(),
+            'limit' => $store->limit(),
+        ]);
+    }
+
+    /**
+     * Remove uma variável.
+     */
+    private function deleteVariable(Request $request): Response
+    {
+        $name = (string) $request->post('name', '');
+
+        if (!EnvStore::isValidName($name)) {
+            return Response::json(['status' => 'error', 'message' => 'Nome de variável inválido.'], 422);
+        }
+
+        $store = $this->envStore();
+        $store->remove($name);
+
+        $this->audit->record(
+            $this->user?->id,
+            'variables.deleted',
+            $name,
+            $request->clientIp()
+        );
+
+        return Response::json([
+            'status' => 'ok',
+            'count' => $store->count(),
+            'limit' => $store->limit(),
+        ]);
+    }
+
+    /**
+     * Remove todas as variáveis.
+     */
+    private function clearVariables(Request $request): Response
+    {
+        $store = $this->envStore();
+        $removed = $store->count();
+        $store->clear();
+
+        $this->audit->record(
+            $this->user?->id,
+            'variables.cleared',
+            (string) $removed,
+            $request->clientIp()
+        );
+
+        return Response::json([
+            'status' => 'ok',
+            'count' => 0,
+            'limit' => $store->limit(),
+        ]);
+    }
+
+    /**
+     * Grava um bloco `.env` colado.
+     */
+    private function pasteVariables(Request $request): Response
+    {
+        $content = (string) $request->post('content', '');
+        $parsed = EnvStore::parseEnv($content);
+
+        if ($parsed === []) {
+            return Response::json(
+                ['status' => 'error', 'message' => 'Nenhuma variável válida no bloco colado.'],
+                422
+            );
+        }
+
+        $store = $this->envStore();
+        $saved = [];
+        $skipped = [];
+
+        foreach ($parsed as $name => $value) {
+            try {
+                $store->set($name, $value);
+                $saved[] = $name;
+            } catch (\Throwable) {
+                $skipped[] = $name;
+            }
+        }
+
+        $this->audit->record(
+            $this->user?->id,
+            'variables.pasted',
+            (string) count($saved),
+            $request->clientIp(),
+            ['saved' => $saved, 'skipped' => $skipped]
+        );
+
+        return Response::json([
+            'status' => 'ok',
+            'count' => $store->count(),
+            'limit' => $store->limit(),
+            'saved' => $saved,
+            'skipped' => $skipped,
+        ]);
     }
 
     /**

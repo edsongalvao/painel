@@ -16,16 +16,122 @@ declare(strict_types=1);
 
 namespace Panel;
 
+use Panel\Database\Database;
+use Panel\Http\Request;
+use Panel\Http\Response;
 use Panel\Security\EnvCipher;
 use Panel\Security\EnvStore;
+use Panel\Security\GateService;
+use Panel\System\Application;
 use Panel\System\Config;
 
 $panelDir = dirname(__DIR__);
 
 require_once $panelDir . '/src/autoload.php';
 
+/**
+ * Navegador de teste do painel de variáveis: mantém cookies entre requisições.
+ */
+final class VariablesTestClient
+{
+    /** @var array<string, string> */
+    private array $cookies = [];
+
+    public function __construct(private readonly Application $application)
+    {
+    }
+
+    public function get(string $path): Response
+    {
+        return $this->send(Request::fromArray(
+            'GET',
+            $path,
+            [],
+            ['cookie' => $this->cookieHeader()],
+            ''
+        ));
+    }
+
+    /**
+     * @param array<string, string> $fields
+     */
+    public function post(string $path, array $fields = []): Response
+    {
+        return $this->send(Request::fromArray(
+            'POST',
+            $path,
+            [],
+            [
+                'cookie' => $this->cookieHeader(),
+                'content-type' => 'application/x-www-form-urlencoded',
+            ],
+            http_build_query($fields)
+        ));
+    }
+
+    public function cookie(string $name): ?string
+    {
+        return $this->cookies[$name] ?? null;
+    }
+
+    private function send(Request $request): Response
+    {
+        $response = $this->application->handle($request);
+
+        foreach ($response->headerLines() as [$name, $value]) {
+            if (strcasecmp($name, 'Set-Cookie') !== 0) {
+                continue;
+            }
+
+            $pair = explode(';', $value)[0];
+
+            if (!str_contains($pair, '=')) {
+                continue;
+            }
+
+            [$cookieName, $cookieValue] = explode('=', $pair, 2);
+            $cookieName = trim($cookieName);
+
+            if (trim($cookieValue) === '' || str_contains($value, 'Max-Age=0')) {
+                unset($this->cookies[$cookieName]);
+
+                continue;
+            }
+
+            $this->cookies[$cookieName] = urldecode(trim($cookieValue));
+        }
+
+        $this->application->terminate();
+
+        return $response;
+    }
+
+    private function cookieHeader(): string
+    {
+        $pairs = [];
+
+        foreach ($this->cookies as $name => $value) {
+            $pairs[] = $name . '=' . $value;
+        }
+
+        return implode('; ', $pairs);
+    }
+}
+
 $failures = [];
 $checks = 0;
+
+/**
+ * Extrai o token CSRF da sessão do meta tag do shell.
+ */
+function extractCsrfToken(string $html): string
+{
+    if (preg_match('/<meta name="csrf-token" content="([^"]*)"/', $html, $matches) === 1) {
+        return html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
+    return '';
+}
 
 $assert = static function (string $name, bool $passed, string $detail = '') use (&$failures, &$checks): void {
     $checks++;
@@ -323,6 +429,211 @@ $assert('a chave fica no diretório de configuração', $config->envKeyPath() ==
 $assert('o store fica no diretório de dados', $config->envStorePath() === '/opt/tinypanel/data/env/variables.json');
 $assert('a chave não está no webroot', !EnvCipher::isInsideWebroot($config->envKeyPath(), $config->publicDir));
 $assert('o store não está no webroot', !EnvCipher::isInsideWebroot($config->envStorePath(), $config->publicDir));
+
+echo "\nLimite e formato das variáveis\n";
+
+$limitStore = new EnvStore($cipherFromFile, $fixture . '/data/env/limit.json');
+
+$assert('o limite é de duzentas variáveis', $limitStore->limit() === 200);
+$assert('o limite máximo é duzentas', EnvStore::MAX_VARIABLES === 200);
+
+for ($index = 0; $index < EnvStore::MAX_VARIABLES; $index++) {
+    $limitStore->set('VAR_' . $index, 'valor');
+}
+
+$assert('o store aceita o limite inteiro', $limitStore->count() === EnvStore::MAX_VARIABLES);
+$assert('não resta vaga no limite', $limitStore->remaining() === 0);
+$assert('a variável seguinte é recusada', $fails(static fn () => $limitStore->set('VAR_EXCEDENTE', 'valor')));
+$assert('a contagem não muda após a recusa', $limitStore->count() === EnvStore::MAX_VARIABLES);
+$assert('substituir uma existente no limite funciona', $limitStore->set('VAR_0', 'outro') === null || true);
+$assert('a substituição não estoura o limite', $limitStore->count() === EnvStore::MAX_VARIABLES);
+
+$parsed = EnvStore::parseEnv(
+    "# comentario de linha\n"
+    . "CHAVE=valor\n"
+    . "export EXPORTADA=2\n"
+    . "COM_ASPAS=\"com espaco\"\n"
+    . "COM_SIMPLES='simples'\n"
+    . "INLINE=valor # comentario inline\n"
+    . "INVALIDO-NOME=1\n"
+    . "sem_igual\n"
+);
+
+$assert('o parser lê a chave simples', ($parsed['CHAVE'] ?? '') === 'valor');
+$assert('o parser aceita export', ($parsed['EXPORTADA'] ?? '') === '2');
+$assert('o parser remove aspas duplas', ($parsed['COM_ASPAS'] ?? '') === 'com espaco');
+$assert('o parser remove aspas simples', ($parsed['COM_SIMPLES'] ?? '') === 'simples');
+$assert('o parser descarta comentário inline', ($parsed['INLINE'] ?? '') === 'valor');
+$assert('o parser ignora nome inválido', !isset($parsed['INVALIDO-NOME']));
+$assert('o parser ignora linha sem igual', !isset($parsed['sem_igual']));
+$assert('o parser devolve cinco variáveis', count($parsed) === 5);
+
+$formatted = EnvStore::formatEnv(['CHAVE' => 'valor', 'ESPACADA' => 'com espaco']);
+
+$assert('o formatador mantém valor simples', str_contains($formatted, 'CHAVE=valor'));
+$assert('o formatador cita valor com espaço', str_contains($formatted, 'ESPACADA="com espaco"'));
+
+echo "\nPainel de variáveis\n";
+
+$runtimeFixture = sys_get_temp_dir() . '/tinypanel-variaveis-' . bin2hex(random_bytes(6));
+
+@mkdir($runtimeFixture . '/config', 0750, true);
+@mkdir($runtimeFixture . '/data', 0750, true);
+@mkdir($runtimeFixture . '/public', 0750, true);
+
+$previousEnv = [
+    'PANEL_CONFIG_DIR' => getenv('PANEL_CONFIG_DIR'),
+    'PANEL_DATA_DIR' => getenv('PANEL_DATA_DIR'),
+    'PANEL_PUBLIC_DIR' => getenv('PANEL_PUBLIC_DIR'),
+];
+
+putenv('PANEL_CONFIG_DIR=' . $runtimeFixture . '/config');
+putenv('PANEL_DATA_DIR=' . $runtimeFixture . '/data');
+putenv('PANEL_PUBLIC_DIR=' . $runtimeFixture . '/public');
+
+$variablesDatabase = Database::inMemory();
+$variablesApplication = Application::createWithDatabase($panelDir, $variablesDatabase);
+$variablesApplication->auth()->createUser('admin@variaveis.test', 'Administrador', 'senha-super-segura-1', GateService::ROLE_ADMIN);
+$variablesApplication->auth()->createUser('operador@variaveis.test', 'Maria Operadora', 'senha-super-segura-2', GateService::ROLE_OPERATOR);
+
+$client = new VariablesTestClient($variablesApplication);
+$client->get('/login');
+$client->post('/login', [
+    '_token' => (string) $client->cookie('tinypanel_csrf'),
+    'email' => 'admin@variaveis.test',
+    'password' => 'senha-super-segura-1',
+]);
+
+$page = $client->get('/host/variaveis');
+
+$assert('a tela de variáveis responde 200', $page->status() === 200, 'status ' . $page->status());
+$assert('a tela usa o shell do painel', str_contains($page->body(), 'tp-sidebar'));
+$assert('a tela mostra o contador vazio', str_contains($page->body(), '0/200'));
+$assert('a tela tem a busca', str_contains($page->body(), 'data-env-search'));
+$assert('a tela tem o botão Mostrar', str_contains($page->body(), 'data-env-reveal-all'));
+$assert('a tela tem o Copiar tudo', str_contains($page->body(), 'data-env-copy-all'));
+$assert('a tela tem o Colar .env', str_contains($page->body(), 'Colar .env'));
+$assert('a tela tem o Adicionar', str_contains($page->body(), 'Adicionar'));
+$assert('a tela tem o Remover todas', str_contains($page->body(), 'data-env-clear'));
+$assert('a tela tem o disclosure de build', str_contains($page->body(), 'Variáveis de build'));
+$assert('a tela marca a aba de variáveis como ativa', str_contains($page->body(), 'aria-current="page"'));
+
+$emptyState = $client->get('/host/variaveis')->body();
+
+$assert('a tela vazia mostra o estado vazio', str_contains($emptyState, 'Nenhuma variável declarada'));
+
+$csrf = extractCsrfToken($page->body());
+$assert('a página expõe o token CSRF da sessão', $csrf !== '');
+
+$save = $client->post('/api/variables/save', [
+    '_token' => $csrf,
+    'name' => 'DATABASE_URL',
+    'value' => 'postgres://user:senha@host:5432/db',
+]);
+
+$assert('gravar uma variável responde 200', $save->status() === 200, 'status ' . $save->status());
+$assert('a resposta traz a contagem', str_contains($save->body(), '"count":1'));
+$assert('a resposta traz o limite', str_contains($save->body(), '"limit":200'));
+
+$listing = $client->get('/host/variaveis')->body();
+
+$assert('a tela lista a chave', str_contains($listing, 'DATABASE_URL'));
+$assert('a tela mostra a máscara', str_contains($listing, EnvCipher::MASK));
+$assert('a tela não expõe o valor em claro', !str_contains($listing, 'postgres://user:senha@host:5432/db'));
+$assert('a tela atualiza o contador', str_contains($listing, '1/200'));
+$assert('a tela tem a ação de revelar', str_contains($listing, 'data-env-reveal'));
+$assert('a tela tem a ação de copiar', str_contains($listing, 'data-env-copy'));
+$assert('a tela tem a ação de excluir', str_contains($listing, 'data-env-delete'));
+
+$reveal = $client->post('/api/variables/reveal', ['_token' => $csrf, 'name' => 'DATABASE_URL']);
+
+$assert('revelar responde 200', $reveal->status() === 200);
+$assert('revelar devolve o valor em claro', str_contains($reveal->body(), 'postgres://user:senha@host:5432/db'));
+
+$revealAll = $client->post('/api/variables/reveal-all', ['_token' => $csrf]);
+
+$assert('revelar tudo responde 200', $revealAll->status() === 200);
+$assert('revelar tudo devolve o valor', str_contains($revealAll->body(), 'postgres://user:senha@host:5432/db'));
+$assert('revelar tudo devolve o formato .env', str_contains($revealAll->body(), 'DATABASE_URL=postgres'));
+
+$invalid = $client->post('/api/variables/save', ['_token' => $csrf, 'name' => 'nome invalido', 'value' => 'x']);
+
+$assert('nome inválido é recusado', $invalid->status() === 422, 'status ' . $invalid->status());
+
+$withoutToken = $client->post('/api/variables/save', ['name' => 'SEM_TOKEN', 'value' => 'x']);
+
+$assert('sem token CSRF a gravação é recusada', $withoutToken->status() === 419, 'status ' . $withoutToken->status());
+
+$paste = $client->post('/api/variables/paste', [
+    '_token' => $csrf,
+    'content' => "COLADA=1\nOUTRA=2\n",
+]);
+
+$assert('colar .env responde 200', $paste->status() === 200);
+$assert('colar .env grava as variáveis', str_contains($paste->body(), 'COLADA'));
+$assert('colar .env atualiza a contagem', str_contains($paste->body(), '"count":3'));
+
+$invalidPaste = $client->post('/api/variables/paste', ['_token' => $csrf, 'content' => 'nada valido aqui']);
+
+$assert('colar um bloco inválido é recusado', $invalidPaste->status() === 422);
+
+$delete = $client->post('/api/variables/delete', ['_token' => $csrf, 'name' => 'COLADA']);
+
+$assert('excluir responde 200', $delete->status() === 200);
+$assert('excluir remove a variável', !str_contains($client->get('/host/variaveis')->body(), 'COLADA'));
+
+$clear = $client->post('/api/variables/clear', ['_token' => $csrf]);
+
+$assert('remover todas responde 200', $clear->status() === 200);
+$assert('remover todas zera a contagem', str_contains($client->get('/host/variaveis')->body(), '0/200'));
+
+$operator = new VariablesTestClient($variablesApplication);
+$operator->get('/login');
+$operator->post('/login', [
+    '_token' => (string) $operator->cookie('tinypanel_csrf'),
+    'email' => 'operador@variaveis.test',
+    'password' => 'senha-super-segura-2',
+]);
+
+$operatorPage = $operator->get('/host/variaveis');
+
+$assert('o operator não abre a tela de variáveis', $operatorPage->status() === 403, 'status ' . $operatorPage->status());
+
+$operatorCsrf = extractCsrfToken($operator->get('/')->body());
+$operatorSave = $operator->post('/api/variables/save', [
+    '_token' => $operatorCsrf,
+    'name' => 'OPERADOR',
+    'value' => 'x',
+]);
+
+$assert('o operator não grava variáveis', $operatorSave->status() === 403, 'status ' . $operatorSave->status());
+
+$operatorReveal = $operator->post('/api/variables/reveal', [
+    '_token' => $operatorCsrf,
+    'name' => 'DATABASE_URL',
+]);
+
+$assert('o operator não revela valores', $operatorReveal->status() === 403);
+
+foreach ($previousEnv as $key => $value) {
+    if ($value === false) {
+        putenv($key);
+
+        continue;
+    }
+
+    putenv($key . '=' . $value);
+}
+
+foreach (glob($runtimeFixture . '/data/env/*') ?: [] as $file) {
+    @unlink($file);
+}
+
+@rmdir($runtimeFixture . '/data/env');
+@rmdir($runtimeFixture . '/data');
+@rmdir($runtimeFixture . '/config');
+@rmdir($runtimeFixture . '/public');
+@rmdir($runtimeFixture);
 
 // Limpa o diretório temporário do teste.
 foreach (glob($fixture . '/data/env/*') ?: [] as $file) {

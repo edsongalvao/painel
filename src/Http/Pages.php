@@ -212,6 +212,215 @@ final class Pages
     }
 
     /**
+     * Painel de variáveis de ambiente.
+     *
+     * O HTML nunca traz o valor em claro: a tabela recebe a máscara e o texto
+     * só chega ao navegador quando o administrador pede a revelação. O
+     * contador mostra o uso do limite, e as variáveis do build ficam num
+     * disclosure, porque elas têm precedência sobre as declaradas aqui.
+     *
+     * @param list<array{name: string, value: string}> $variables
+     * @param list<array{label: string, value: string}> $buildVariables
+     */
+    public static function variablesPanel(
+        array $variables,
+        int $count,
+        int $limit,
+        array $buildVariables = [],
+    ): string {
+        $counter = self::escapeText($count . '/' . $limit);
+        $bracesIcon = View::icon('braces', 'size-5');
+        $plusIcon = View::icon('plus', 'size-4');
+
+        // O HTML dos blocos é montado antes: dentro do heredoc a chamada de
+        // método não é executada pela interpolação.
+        $toolbar = self::variablesToolbar($plusIcon);
+        $table = self::variablesTable($variables);
+        $drawer = self::variablesDrawer();
+        $build = self::variablesBuildDisclosure($buildVariables);
+
+        return <<<HTML
+        <section class="tp-card" data-env-panel x-data="{ adding: false, pasting: false }">
+            <header class="tp-card-header">
+                <div class="flex min-w-0 items-center gap-3">
+                    <span class="tp-env-mark">{$bracesIcon}</span>
+                    <div class="min-w-0">
+                        <h2 class="tp-card-title">Variáveis de ambiente</h2>
+                        <p class="tp-card-subtitle">Cifradas em repouso com AES-256-GCM. O valor só chega ao navegador quando você pede.</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="tp-pill tp-pill-muted" data-env-counter title="Variáveis usadas">{$counter}</span>
+                </div>
+            </header>
+            <div class="tp-card-body">
+                {$toolbar}
+                <p class="tp-card-subtitle mt-3">As variáveis do build têm precedência: quando existirem com o mesmo nome, valem as do build.</p>
+                {$table}
+                {$drawer}
+                {$build}
+                <div class="mt-4">
+                    <button type="button" class="btn btn-outline btn-sm btn-error" data-env-clear>Remover todas</button>
+                </div>
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Toolbar do painel de variáveis: busca e as ações de leitura e escrita.
+     */
+    private static function variablesToolbar(string $plusIcon): string
+    {
+        $searchIcon = self::searchIcon();
+
+        return <<<HTML
+        <div class="tp-toolbar">
+            <label class="relative min-w-0 flex-1 sm:max-w-sm">
+                <span class="sr-only">Buscar variável</span>
+                <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center opacity-50">{$searchIcon}</span>
+                <input type="search" class="tp-search pl-9" placeholder="Buscar variável" data-env-search />
+            </label>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" class="btn btn-outline btn-sm" data-env-reveal-all>Mostrar</button>
+                <button type="button" class="btn btn-outline btn-sm" data-env-copy-all>Copiar tudo</button>
+                <button type="button" class="btn btn-outline btn-sm" x-on:click="pasting = true">Colar .env</button>
+                <button type="button" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90" x-on:click="adding = true">{$plusIcon}Adicionar</button>
+            </div>
+        </div>
+        HTML;
+    }
+
+    /**
+     * Tabela de variáveis: chave, valor mascarado e as ações.
+     *
+     * @param list<array{name: string, value: string}> $variables
+     */
+    private static function variablesTable(array $variables): string
+    {
+        if ($variables === []) {
+            return '<div class="mt-4">' . self::emptyState(
+                'braces',
+                'Nenhuma variável declarada',
+                'As variáveis de ambiente das aplicações ficam cifradas em repouso. Adicione uma ou cole um arquivo .env.',
+                ['AES-256-GCM', 'limite de 200'],
+                'O valor em claro nunca é gravado em disco.'
+            ) . '</div>';
+        }
+
+        $eyeIcon = View::icon('eye', 'size-4');
+        $copyIcon = View::icon('copy', 'size-4');
+        $trashIcon = View::icon('trash', 'size-4');
+
+        $html = '<div class="mt-4 overflow-x-auto"><table class="tp-table tp-env-table"><thead><tr>'
+            . '<th>Chave</th><th>Valor</th><th class="text-right">Ações</th>'
+            . '</tr></thead><tbody>';
+
+        foreach ($variables as $variable) {
+            $name = self::escapeText($variable['name']);
+            $masked = self::escapeText($variable['value']);
+
+            $html .= '<tr data-env-row data-name="' . $name . '">';
+            $html .= '<td class="tp-env-key">' . $name . '</td>';
+            $html .= '<td><input type="text" readonly class="tp-env-value" data-env-value data-name="'
+                . $name . '" value="' . $masked . '" aria-label="Valor de ' . $name . '" /></td>';
+            $html .= '<td><div class="flex items-center justify-end gap-1">';
+            $html .= '<button type="button" class="tp-icon-button" title="Revelar" aria-label="Revelar ' . $name
+                . '" data-env-reveal data-name="' . $name . '">' . $eyeIcon . '</button>';
+            $html .= '<button type="button" class="tp-icon-button" title="Copiar" aria-label="Copiar ' . $name
+                . '" data-env-copy data-name="' . $name . '">' . $copyIcon . '</button>';
+            $html .= '<button type="button" class="tp-icon-button" title="Excluir" aria-label="Excluir ' . $name
+                . '" data-env-delete data-name="' . $name . '">' . $trashIcon . '</button>';
+            $html .= '</div></td></tr>';
+        }
+
+        return $html . '</tbody></table></div>';
+    }
+
+    /**
+     * Gavetas de adicionar e colar `.env`.
+     */
+    private static function variablesDrawer(): string
+    {
+        $searchIcon = self::searchIcon();
+
+        return <<<HTML
+        <div class="tp-env-drawer" x-show="adding" x-cloak>
+            <div class="tp-env-drawer-panel">
+                <header class="tp-card-header">
+                    <div>
+                        <h3 class="tp-card-title">Adicionar variável</h3>
+                        <p class="tp-card-subtitle">O valor é cifrado antes de tocar o disco.</p>
+                    </div>
+                    <button type="button" class="tp-icon-button" title="Fechar" aria-label="Fechar" x-on:click="adding = false">{$searchIcon}</button>
+                </header>
+                <form class="tp-card-body space-y-3" data-env-save-form>
+                    <label class="block">
+                        <span class="mb-1.5 block text-[13px] font-medium">Chave</span>
+                        <input type="text" name="name" required placeholder="DATABASE_URL" autocomplete="off" class="input w-full font-mono" />
+                    </label>
+                    <label class="block">
+                        <span class="mb-1.5 block text-[13px] font-medium">Valor</span>
+                        <input type="text" name="value" required placeholder="valor" autocomplete="off" class="input w-full font-mono" />
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="btn btn-ghost btn-sm" x-on:click="adding = false">Cancelar</button>
+                        <button type="submit" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90">Gravar</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="tp-env-drawer" x-show="pasting" x-cloak>
+            <div class="tp-env-drawer-panel">
+                <header class="tp-card-header">
+                    <div>
+                        <h3 class="tp-card-title">Colar .env</h3>
+                        <p class="tp-card-subtitle">Uma variável por linha, no formato CHAVE=valor. Linhas inválidas são ignoradas.</p>
+                    </div>
+                    <button type="button" class="tp-icon-button" title="Fechar" aria-label="Fechar" x-on:click="pasting = false">{$searchIcon}</button>
+                </header>
+                <form class="tp-card-body space-y-3" data-env-paste-form>
+                    <label class="block">
+                        <span class="sr-only">Conteúdo .env</span>
+                        <textarea name="content" rows="10" required placeholder="CHAVE=valor&#10;OUTRA_CHAVE=outro_valor" class="textarea w-full font-mono text-[12px]"></textarea>
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="btn btn-ghost btn-sm" x-on:click="pasting = false">Cancelar</button>
+                        <button type="submit" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90">Gravar</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        HTML;
+    }
+
+    /**
+     * Disclosure com as variáveis de build.
+     *
+     * @param list<array{label: string, value: string}> $buildVariables
+     */
+    private static function variablesBuildDisclosure(array $buildVariables): string
+    {
+        if ($buildVariables === []) {
+            return '';
+        }
+
+        $html = '<details class="tp-card mt-4"><summary class="tp-card-header cursor-pointer list-none">'
+            . '<div><h3 class="tp-card-title">Variáveis de build</h3>'
+            . '<p class="tp-card-subtitle">Definidas na imagem do painel. Não são editáveis aqui.</p>'
+            . '</div></summary><div class="tp-card-body"><div class="tp-detail">';
+
+        foreach ($buildVariables as $variable) {
+            $html .= '<div class="tp-detail-row"><span class="tp-detail-label">'
+                . View::escape($variable['label']) . '</span><span class="tp-code">'
+                . View::escape($variable['value']) . '</span></div>';
+        }
+
+        return $html . '</div></div></details>';
+    }
+
+    /**
      * @param list<string> $headers
      * @param list<list<string>> $rows
      */

@@ -58,17 +58,20 @@ final class Navigation
     /**
      * Abas do recurso host.
      *
-     * @var list<array{id: string, label: string, href: string, enabled: bool}>
+     * A aba de variáveis carrega a permissão de configuração: as demais são
+     * de leitura e cabem ao operador.
+     *
+     * @var list<array{id: string, label: string, href: string, enabled: bool, permission: ?string}>
      */
     private const HOST_TABS = [
-        ['id' => 'host-overview', 'label' => 'Visão geral', 'href' => '/host', 'enabled' => true],
-        ['id' => 'host-metrics', 'label' => 'Métricas', 'href' => '/host/metricas', 'enabled' => true],
-        ['id' => 'host-services', 'label' => 'Serviços', 'href' => '/host/servicos', 'enabled' => true],
-        ['id' => 'host-logs', 'label' => 'Logs', 'href' => '/host/logs', 'enabled' => false],
-        ['id' => 'host-backups', 'label' => 'Backup', 'href' => '/host/backups', 'enabled' => false],
-        ['id' => 'host-variables', 'label' => 'Variáveis', 'href' => '/host/variaveis', 'enabled' => false],
-        ['id' => 'host-files', 'label' => 'Arquivos', 'href' => '/host/arquivos', 'enabled' => false],
-        ['id' => 'host-settings', 'label' => 'Configurações', 'href' => '/host/configuracoes', 'enabled' => false],
+        ['id' => 'host-overview', 'label' => 'Visão geral', 'href' => '/host', 'enabled' => true, 'permission' => null],
+        ['id' => 'host-metrics', 'label' => 'Métricas', 'href' => '/host/metricas', 'enabled' => true, 'permission' => null],
+        ['id' => 'host-services', 'label' => 'Serviços', 'href' => '/host/servicos', 'enabled' => true, 'permission' => null],
+        ['id' => 'host-logs', 'label' => 'Logs', 'href' => '/host/logs', 'enabled' => false, 'permission' => null],
+        ['id' => 'host-backups', 'label' => 'Backup', 'href' => '/host/backups', 'enabled' => false, 'permission' => null],
+        ['id' => 'host-variables', 'label' => 'Variáveis', 'href' => '/host/variaveis', 'enabled' => true, 'permission' => GateService::PERMISSION_SETTINGS_MANAGE],
+        ['id' => 'host-files', 'label' => 'Arquivos', 'href' => '/host/arquivos', 'enabled' => false, 'permission' => null],
+        ['id' => 'host-settings', 'label' => 'Configurações', 'href' => '/host/configuracoes', 'enabled' => false, 'permission' => null],
     ];
 
     public function __construct(
@@ -106,7 +109,7 @@ final class Navigation
     /**
      * Abas do recurso, filtradas pela permissão do papel.
      *
-     * @return list<array{id: string, label: string, href: string, enabled: bool}>
+     * @return list<array{id: string, label: string, href: string, enabled: bool, permission: ?string}>
      */
     public function resourceTabs(string $resource): array
     {
@@ -118,11 +121,23 @@ final class Navigation
             return [];
         }
 
-        return self::HOST_TABS;
+        $tabs = [];
+
+        foreach (self::HOST_TABS as $tab) {
+            $permission = $tab['permission'] ?? null;
+
+            if ($permission !== null && !$this->gate->allows($this->role, $permission)) {
+                continue;
+            }
+
+            $tabs[] = $tab;
+        }
+
+        return $tabs;
     }
 
     /**
-     * @return array{id: string, label: string, href: string, enabled: bool}|null
+     * @return array{id: string, label: string, href: string, enabled: bool, permission: ?string}|null
      */
     public function findTab(string $resource, string $id): ?array
     {

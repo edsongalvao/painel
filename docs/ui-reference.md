@@ -198,7 +198,7 @@ O badge de plano some e vira um badge de **versão do painel** e de **perfil do 
 - [ ] Tela de logs com filtros por nível e linhas coloridas por nível
 - [x] Grade de gráficos com linha de limite e badge de percentual
 - [ ] Console com indicador de conexão, ações e área mono
-- [ ] Tela de variáveis com contador, máscara/revelação, cópia e colagem de `.env`
+- [x] Tela de variáveis com contador, máscara/revelação, cópia e colagem de `.env`
 - [ ] Barra de ações fixa nas telas de configuração
 - [x] Tema claro/escuro completo, com o escuro como padrão
 - [x] Layout responsivo com sidebar recolhida no mobile

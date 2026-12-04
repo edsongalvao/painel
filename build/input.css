@@ -461,6 +461,35 @@
 		scrollbar-width: thin;
 		scrollbar-color: rgb(148 163 184 / 0.35) transparent;
 	}
+
+	/* Painel de variáveis de ambiente. */
+	.tp-env-mark {
+		@apply flex size-10 shrink-0 items-center justify-center rounded-xl bg-base-300 text-base-content/60;
+	}
+
+	.tp-env-table :where(td) {
+		@apply align-middle;
+	}
+
+	.tp-env-key {
+		@apply font-mono text-[12px] font-semibold text-primary;
+	}
+
+	.tp-env-value {
+		@apply input input-sm h-8 w-full max-w-md font-mono text-[12px];
+	}
+
+	.tp-env-value[data-env-revealed] {
+		@apply border-primary/40 text-base-content;
+	}
+
+	.tp-env-drawer {
+		@apply fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs;
+	}
+
+	.tp-env-drawer-panel {
+		@apply h-full w-full max-w-md overflow-y-auto border-l border-base-300 bg-base-100 shadow-xl;
+	}
 }
 
 @layer utilities {

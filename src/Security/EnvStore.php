@@ -23,6 +23,9 @@ final class EnvStore
     /** Versão do formato do arquivo. */
     public const FILE_VERSION = 1;
 
+    /** Limite de variáveis por painel. */
+    public const MAX_VARIABLES = 200;
+
     /** Permissão do arquivo: somente o dono lê e escreve. */
     public const FILE_MODE = 0600;
 
@@ -67,6 +70,22 @@ final class EnvStore
     public function count(): int
     {
         return count($this->read());
+    }
+
+    /**
+     * Limite de variáveis do painel.
+     */
+    public function limit(): int
+    {
+        return self::MAX_VARIABLES;
+    }
+
+    /**
+     * Quantas variáveis ainda podem ser gravadas.
+     */
+    public function remaining(): int
+    {
+        return max(0, self::MAX_VARIABLES - $this->count());
     }
 
     public function has(string $name): bool
@@ -130,6 +149,13 @@ final class EnvStore
         }
 
         $variables = $this->read();
+
+        if (!array_key_exists($name, $variables) && count($variables) >= self::MAX_VARIABLES) {
+            throw new RuntimeException(
+                'Limite de ' . self::MAX_VARIABLES . ' variáveis atingido. Remova alguma antes de adicionar outra.'
+            );
+        }
+
         $variables[$name] = $this->cipher->encrypt($value, $name);
 
         $this->write($variables);
@@ -157,6 +183,92 @@ final class EnvStore
     public function clear(): void
     {
         $this->write([]);
+    }
+
+    /**
+     * Lê um bloco `.env` e devolve as variáveis válidas.
+     *
+     * Aceita `CHAVE=valor`, `export CHAVE=valor`, aspas simples ou duplas e
+     * comentários de linha inteira. Comentário inline só é descartado em valor
+     * sem aspas e quando precedido de espaço — é a mesma regra do Compose, e
+     * evita cortar um valor que por acaso contenha " #".
+     *
+     * @return array<string, string>
+     */
+    public static function parseEnv(string $content): array
+    {
+        $variables = [];
+
+        foreach (preg_split('/\r\n|\r|\n/', $content) ?: [] as $line) {
+            $line = trim($line);
+
+            if ($line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+
+            if (str_starts_with($line, 'export ')) {
+                $line = trim(substr($line, 7));
+            }
+
+            if (!str_contains($line, '=')) {
+                continue;
+            }
+
+            [$name, $value] = explode('=', $line, 2);
+            $name = trim($name);
+            $value = trim($value);
+
+            if (!self::isValidName($name)) {
+                continue;
+            }
+
+            $quoted = strlen($value) >= 2
+                && ($value[0] === '"' || $value[0] === "'")
+                && $value[strlen($value) - 1] === $value[0];
+
+            if ($quoted) {
+                $value = substr($value, 1, -1);
+            } else {
+                $comment = strpos($value, ' #');
+
+                if ($comment !== false) {
+                    $value = rtrim(substr($value, 0, $comment));
+                }
+            }
+
+            $variables[$name] = $value;
+        }
+
+        return $variables;
+    }
+
+    /**
+     * Serializa as variáveis no formato `.env`.
+     *
+     * @param array<string, string> $variables
+     */
+    public static function formatEnv(array $variables): string
+    {
+        $lines = [];
+
+        foreach ($variables as $name => $value) {
+            $lines[] = $name . '=' . self::quoteEnvValue($value);
+        }
+
+        return implode("\n", $lines) . "\n";
+    }
+
+    private static function quoteEnvValue(string $value): string
+    {
+        if ($value === '') {
+            return '""';
+        }
+
+        if (preg_match('/^[A-Za-z0-9_.\/:@+-]+$/', $value) === 1) {
+            return $value;
+        }
+
+        return '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . '"';
     }
 
     /**
