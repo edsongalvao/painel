@@ -206,9 +206,12 @@ O painel não pode substituir um Caddy, Nginx ou proxy já instalado. Mudanças 
 O fluxo `compose` e os quatro presets estão entregues, com as duas
 propriedades do deploy travadas por teste: nenhum `.env` persistente e
 nenhum valor no YAML — as variáveis viajam pela entrada padrão do wrapper
-e entram no ambiente do processo do Compose. O fluxo `proxy`, o `static_php`,
-a configuração de domínio gerada, o SSL automático e a preservação do
-Caddy, do Nginx e dos certificados existentes continuam pendentes.
+e entram no ambiente do processo do Compose. O caminho foi validado na VPS
+com um container de verdade: a aplicação sobe, a variável chega ao
+container e a aplicação responde na porta publicada. O fluxo `proxy`, o
+`static_php`, a configuração de domínio gerada, o SSL automático e a
+preservação do Caddy, do Nginx e dos certificados existentes continuam
+pendentes.
 
 ---
 

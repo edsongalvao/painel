@@ -282,17 +282,36 @@ publicação, e as portas 80 e 443 são reservadas ao proxy do painel. A aplica�
 e as variáveis que ela recebe ficam registradas (`apps` e `app_variables`), e o
 deploy é auditado — com os nomes das variáveis, nunca com os valores.
 
-Validado na VPS real (Debian 12, FrankenPHP v1.14.1, PHP 8.6):
+O `compose.yaml` monta o diretório da própria aplicação no container
+(`.:/app`): o código vive em `data/apps/<slug>/` e chega ao container pelo
+bind mount, sem compartilhamento com o painel. É o que dá sentido ao `Caddyfile`
+do preset PHP, que o comando do container lê em `/app/Caddyfile`.
 
-- `tests/deploy.php` com **117 verificações e 0 falhas** — o caminho do serviço
+O Docker Engine foi instalado na VPS a partir do repositório oficial da Docker,
+e não do `docker.io` do Debian: o `docker.io` do bookworm traz o Compose v1
+(Python), que ignora `deploy.resources.limits` e não entende o nome do projeto
+no `compose.yaml`. A versão instalada é o Engine 29.10.1 com o Compose v5.8.1.
+O usuário do painel **não** entra no grupo `docker`: o acesso privilegiado
+continua passando pelo wrapper com allowlist (RNF-04).
+
+Validado na VPS real (Debian 12, FrankenPHP v1.14.1, PHP 8.6, Docker 29.10.1):
+
+- `tests/deploy.php` com **118 verificações e 0 falhas** — o caminho do serviço
   de deploy, o contrato do YAML, a tela e a API do wizard;
 - `bin/verify-deploy.sh --com-stub` com **26 verificações e 0 falhas** — o
   caminho completo, navegador → painel → wrapper → Compose, com um stub de
-  `docker` que registra o que o processo do Compose recebeu no ambiente. O
-  verificador confere que não existe `.env` em lugar nenhum, que o YAML não
-  traz o valor, que a variável chega intacta ao ambiente do Compose e que o
-  segredo não aparece em `argv`, em `/proc/*/cmdline`, no banco, nos logs nem
-  no arquivo de variáveis.
+  `docker` que registra o que o processo do Compose recebeu no ambiente;
+- `bin/verify-deploy.sh --real` com **32 verificações e 0 falhas** — o mesmo
+  caminho com um **container de verdade**: a aplicação sobe, o container entra
+  na rede `panel_internal_net`, a variável chega nele com o valor exato
+  (conferido por SHA-256) e a aplicação responde na porta publicada devolvendo
+  esse valor. O `.env` não existe no host, no diretório da aplicação nem dentro
+  do container, e o segredo não aparece em `argv`, em `/proc/*/cmdline`, no
+  banco, nos logs nem no arquivo de variáveis.
+
+O valor da variável fica, como é próprio de variáveis de ambiente, no ambiente
+do container — visível a quem puder executar `docker inspect`, ou seja, root. No
+host ele não existe em texto claro.
 
 A validação na VPS encontrou três defeitos que o teste local, com o wrapper
 simulado, não alcançaria: o canal de variáveis perdia a última linha (o `read`

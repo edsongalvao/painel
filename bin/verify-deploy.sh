@@ -9,11 +9,15 @@
 #
 # Uso:
 #   bash bin/verify-deploy.sh --com-stub
+#   bash bin/verify-deploy.sh --real
 #
 # O --com-stub instala um docker de mentira em /usr/local/bin/docker durante
-# a verificação e o remove no final. Sem essa opção, o verificador usa o
-# Docker que estiver instalado no host. As credenciais do painel são lidas
-# de /root/.tinypanel-test.env e nunca aparecem no repositório.
+# a verificação e o remove no final, provando o contrato sem precisar do
+# Docker. O --real sobe um container de verdade e confere que a variável
+# chega nele e que a aplicação responde na porta publicada.
+#
+# As credenciais do painel são lidas de /root/.tinypanel-test.env e nunca
+# aparecem no repositório.
 
 set -Eeuo pipefail
 
@@ -22,15 +26,22 @@ APPS_DIR='/opt/tinypanel/data/apps'
 RECEIPT='/opt/tinypanel/data/deploy-receipt.txt'
 SLUG='app-teste-deploy'
 DOCKER_BIN='/usr/local/bin/docker'
+PUBLIC_PORT='8099'
 
-USE_STUB=0
+MODE=''
 
 for argument in "$@"; do
     case "$argument" in
-        --com-stub) USE_STUB=1 ;;
+        --com-stub) MODE='stub' ;;
+        --real) MODE='real' ;;
         *) echo "opção desconhecida: ${argument}" >&2; exit 64 ;;
     esac
 done
+
+if [ -z "$MODE" ]; then
+    echo "uso: bash $0 --com-stub | --real" >&2
+    exit 64
+fi
 
 PASS=0
 FAIL=0
@@ -56,9 +67,13 @@ check() {
     fi
 }
 
-# O stub do Docker e a limpeza da aplicação de teste.
+# O stub do Docker, o container de teste e a limpeza da aplicação de teste.
 cleanup() {
-    if [ "$USE_STUB" -eq 1 ] && [ -f "$DOCKER_BIN.stub" ]; then
+    if [ "$MODE" = 'real' ]; then
+        docker rm -f "${SLUG}-app-1" >/dev/null 2>&1 || true
+    fi
+
+    if [ "$MODE" = 'stub' ] && [ -f "$DOCKER_BIN.stub" ]; then
         rm -f "$DOCKER_BIN"
     fi
 
@@ -155,6 +170,31 @@ STUB
     install -m 0755 -o root -g root "$DOCKER_BIN.stub" "$DOCKER_BIN"
 }
 
+# Código de exemplo da aplicação: um servidor mínimo que devolve o valor da
+# variável de ambiente. É ele que prova, de dentro do container, que a
+# variável chegou.
+write_application_code() {
+    mkdir -p "$APPS_DIR/$SLUG"
+    chown panel-user:panel-user "$APPS_DIR/$SLUG"
+
+    cat > "$APPS_DIR/$SLUG/server.js" <<'APP'
+const http = require('http');
+
+const port = process.env.PORT || '3000';
+
+http.createServer((request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({
+        app: 'tinypanel-e2e',
+        token: process.env.DEPLOY_TESTE || null,
+        env: Object.keys(process.env).filter((name) => name.startsWith('DEPLOY_'))
+    }));
+}).listen(port, '0.0.0.0');
+APP
+
+    chown panel-user:panel-user "$APPS_DIR/$SLUG/server.js"
+}
+
 source /root/.tinypanel-test.env
 
 # O segredo tem comprimento fixo: o padrão de busca usa uma classe de
@@ -194,7 +234,7 @@ db_query() {
 
 echo "Preparacao"
 
-if [ "$USE_STUB" -eq 1 ]; then
+if [ "$MODE" = 'stub' ]; then
     if [ -f "$DOCKER_BIN" ] && [ ! -f "$DOCKER_BIN.stub" ]; then
         echo "ERRO: já existe um docker em ${DOCKER_BIN}; o stub não pode ser instalado por cima" >&2
         exit 1
@@ -202,6 +242,18 @@ if [ "$USE_STUB" -eq 1 ]; then
 
     install_docker_stub
     echo "  stub do docker instalado"
+else
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "ERRO: o Docker não está instalado neste host" >&2
+        exit 1
+    fi
+
+    if ! docker compose version >/dev/null 2>&1; then
+        echo "ERRO: o plugin do Docker Compose não está disponível" >&2
+        exit 1
+    fi
+
+    echo "  docker: $(docker --version)"
 fi
 
 # O verificador pode ser executado mais de uma vez: a aplicação de teste
@@ -209,12 +261,22 @@ fi
 db_query "DELETE FROM app_variables WHERE app_id IN (SELECT id FROM apps WHERE slug = '$SLUG')" > /dev/null
 db_query "DELETE FROM apps WHERE slug = '$SLUG'" > /dev/null
 
+if [ "$MODE" = 'real' ]; then
+    docker rm -f "$SLUG-app-1" >/dev/null 2>&1 || true
+    docker rm -f "${SLUG}-app-1" >/dev/null 2>&1 || true
+fi
+
 if [ -d "$APPS_DIR/$SLUG" ]; then
     find "$APPS_DIR/$SLUG" -type f -delete
     rmdir "$APPS_DIR/$SLUG"
 fi
 
 rm -f "$RECEIPT"
+
+if [ "$MODE" = 'real' ]; then
+    write_application_code
+    echo "  codigo da aplicacao escrito em ${APPS_DIR}/${SLUG}"
+fi
 
 JAR="$(mktemp)"
 TOKEN="$(curl -s -c "$JAR" "$PANEL_URL/login" | grep -o 'name="_token" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//')"
@@ -242,8 +304,8 @@ check "a variavel foi gravada" grep -q '"status":"ok"' /tmp/var-save.json
 echo
 echo "Plano do wizard"
 
-printf '_token=%s&name=App%%20Teste%%20Deploy&preset=node-api&public_port=8099&memory=512M&variables=%s' \
-    "$CSRF" "$NAME" \
+printf '_token=%s&name=App%%20Teste%%20Deploy&preset=node-api&public_port=%s&memory=512M&variables=%s' \
+    "$CSRF" "$PUBLIC_PORT" "$NAME" \
     | curl -s -b "$JAR" --data-binary @- "$PANEL_URL/api/deploy/plan" > /tmp/plan.json
 
 check "o plano responde ok" grep -q '"status":"ok"' /tmp/plan.json
@@ -254,8 +316,8 @@ check "o plano nao traz env_file" bash -c "! grep -q 'env_file' /tmp/plan.json"
 echo
 echo "Publicacao"
 
-printf '_token=%s&name=App%%20Teste%%20Deploy&preset=node-api&public_port=8099&memory=512M&variables=%s' \
-    "$CSRF" "$NAME" \
+printf '_token=%s&name=App%%20Teste%%20Deploy&preset=node-api&public_port=%s&memory=512M&variables=%s' \
+    "$CSRF" "$PUBLIC_PORT" "$NAME" \
     | curl -s -b "$JAR" --data-binary @- "$PANEL_URL/api/deploy/apply" > /tmp/apply.json
 
 check "a publicacao responde ok" grep -q '"status":"ok"' /tmp/apply.json
@@ -268,9 +330,10 @@ check "o .env nao existe no diretorio da aplicacao" test ! -f "$APPS_DIR/$SLUG/.
 check "nao existe nenhum .env sob o diretorio de dados" \
     bash -c "! find /opt/tinypanel/data -name '.env' -print -quit | grep -q ."
 
-FILES="$(ls -A "$APPS_DIR/$SLUG" | tr '\n' ' ')"
-
-check "o diretorio tem so o compose.yaml" test "$FILES" = "compose.yaml "
+if [ "$MODE" = 'real' ]; then
+    check "o .env nao existe no container" \
+        bash -c "! docker exec '${SLUG}-app-1' test -e /app/.env"
+fi
 
 check "o compose.yaml nao traz o valor" bash -c "! grep -q '$SECRET_PATTERN' '$APPS_DIR/$SLUG/compose.yaml'"
 check "o compose.yaml cita o nome da variavel" grep -q -- "- $NAME" "$APPS_DIR/$SLUG/compose.yaml"
@@ -279,7 +342,44 @@ check "o compose.yaml nao tem env_file" bash -c "! grep -q 'env_file' '$APPS_DIR
 echo
 echo "Chegada das variaveis no processo do Compose"
 
-if [ -f "$RECEIPT" ]; then
+if [ "$MODE" = 'real' ]; then
+    # O grep sem -q percorre a entrada inteira: com -q ele sairia no primeiro
+    # acerto e o SIGPIPE derrubaria o escritor do pipe.
+    check "o container existe" \
+        bash -c "docker ps -a --format '{{.Names}}' | grep -x '${SLUG}-app-1' >/dev/null"
+    check "o container esta em execucao" \
+        bash -c "[ \"\$(docker inspect -f '{{.State.Running}}' '${SLUG}-app-1')\" = 'true' ]"
+    check "o container esta na rede interna" \
+        bash -c "docker inspect -f '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}' '${SLUG}-app-1' | grep 'panel_internal_net' >/dev/null"
+
+    CONTAINER_ENV="$(docker inspect -f "{{range .Config.Env}}{{println .}}{{end}}" "${SLUG}-app-1" | grep "^${NAME}=" | cut -d= -f2-)"
+
+    check "a variavel chegou no container" test -n "$CONTAINER_ENV"
+    check "o valor chegou intacto no container" \
+        bash -c "test \"\$(printf '%s' '$CONTAINER_ENV' | sha256sum | cut -d' ' -f1)\" = '$EXPECTED_HASH'"
+
+    echo
+    echo "Aplicacao respondendo na porta publicada"
+
+    RESPONSE=''
+    ATTEMPTS=0
+
+    while [ "$ATTEMPTS" -lt 20 ]; do
+        RESPONSE="$(curl -s --max-time 3 "http://127.0.0.1:${PUBLIC_PORT}/" || true)"
+
+        if [ -n "$RESPONSE" ]; then
+            break
+        fi
+
+        ATTEMPTS=$((ATTEMPTS + 1))
+        sleep 1
+    done
+
+    check "a aplicacao responde na porta ${PUBLIC_PORT}" test -n "$RESPONSE"
+    check "a aplicacao devolveu o valor da variavel" bash -c "printf '%s' '$RESPONSE' | grep '$SECRET_PATTERN' >/dev/null"
+
+    echo "  resposta: $(printf '%s' "$RESPONSE" | head -c 200)"
+elif [ -f "$RECEIPT" ]; then
     ok "o processo do Compose registrou o que recebeu"
 
     check "o Compose recebeu --env-file /dev/null" grep -q -- '--env-file /dev/null' "$RECEIPT"
@@ -326,6 +426,15 @@ printf '_token=%s&name=%s' "$CSRF" "$NAME" \
 db_query "DELETE FROM app_variables WHERE app_id IN (SELECT id FROM apps WHERE slug = '$SLUG')" > /dev/null
 db_query "DELETE FROM apps WHERE slug = '$SLUG'" > /dev/null
 
+if [ "$MODE" = 'real' ]; then
+    docker rm -f "${SLUG}-app-1" >/dev/null 2>&1 || true
+
+    check "o container de teste foi removido" \
+        bash -c "! docker ps -a --format '{{.Names}}' | grep -x '${SLUG}-app-1' >/dev/null"
+    check "a porta publica foi liberada" \
+        bash -c "! ss -H -ltn '( sport = :${PUBLIC_PORT} )' | grep . >/dev/null"
+fi
+
 if [ -d "$APPS_DIR/$SLUG" ]; then
     find "$APPS_DIR/$SLUG" -type f -delete
     rmdir "$APPS_DIR/$SLUG"
@@ -333,6 +442,8 @@ fi
 
 check "a aplicacao de teste foi removida" test ! -d "$APPS_DIR/$SLUG"
 check "o registro da aplicacao foi removido" test -z "$(db_query "SELECT id FROM apps WHERE slug = '$SLUG'")"
+check "a variavel de teste foi removida" \
+    bash -c "! grep -q '$NAME' /opt/tinypanel/data/env/variables.json 2>/dev/null || [ ! -f /opt/tinypanel/data/env/variables.json ]"
 
 echo
 printf '  %d verificações, %d falhas\n' "$((PASS + FAIL))" "$FAIL"

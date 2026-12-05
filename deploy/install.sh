@@ -92,14 +92,42 @@ install_packages() {
     apt-get install -y \
         ca-certificates curl git sqlite3 ufw tar rsync cron util-linux iproute2 \
         unzip openssh-client
+}
 
-    if ! command -v docker >/dev/null 2>&1; then
-        apt-get install -y docker.io
+# O Docker Engine vem do repositório oficial, e não do docker.io do Debian:
+# o docker.io do bookworm traz o Compose v1 (Python), que ignora
+# deploy.resources.limits e não entende o nome do projeto no compose.yaml.
+#
+# O grupo docker NÃO recebe o usuário do painel: o acesso privilegiado
+# continua passando pelo /usr/local/bin/panel-wrapper, que só aceita
+# subcomandos de uma allowlist (RNF-04).
+install_docker() {
+    if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+        log "docker já está instalado com o Compose v2"
+        return 0
     fi
 
-    if ! docker compose version >/dev/null 2>&1; then
-        apt-get install -y docker-compose-plugin || true
-    fi
+    log "instalando o Docker Engine e o Compose v2"
+
+    install -m 0755 -d /etc/apt/keyrings
+
+    curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+
+    printf '%s\n' \
+        "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+        > /etc/apt/sources.list.d/docker.list
+
+    apt-get update -qq
+
+    apt-get install -y --no-install-recommends \
+        docker-ce \
+        docker-ce-cli \
+        containerd.io \
+        docker-buildx-plugin \
+        docker-compose-plugin
+
+    systemctl enable --now docker
 }
 
 ensure_user() {
@@ -109,10 +137,6 @@ ensure_user() {
 
     if ! id "$PANEL_USER" >/dev/null 2>&1; then
         useradd --system --gid "$PANEL_USER" --home-dir "$PANEL_DIR" --shell /usr/sbin/nologin "$PANEL_USER"
-    fi
-
-    if getent group docker >/dev/null; then
-        usermod -aG docker "$PANEL_USER"
     fi
 }
 
@@ -546,6 +570,7 @@ main() {
     detect_os
 
     install_packages
+    install_docker
     ensure_user
     ensure_directories
     ensure_secret_key

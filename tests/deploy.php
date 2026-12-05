@@ -313,6 +313,7 @@ $assert('o YAML declara a rede externa', str_contains($yaml, 'external: true'));
 $assert('o YAML aponta para a rede interna', str_contains($yaml, Preset::NETWORK));
 $assert('o YAML publica a porta externa', str_contains($yaml, '"8081:3000"'));
 $assert('o YAML tem o nome do projeto', str_contains($yaml, 'name: loja-virtual'));
+$assert('o YAML monta o diretório da aplicação no container', str_contains($yaml, '- .:/app'));
 $assert('o YAML não contém segredo em base64', !str_contains($yaml, base64_encode('tok_segredo_123')));
 
 $phpPlan = DeployPlan::fromInput([

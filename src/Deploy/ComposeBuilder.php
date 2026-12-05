@@ -69,6 +69,12 @@ final class ComposeBuilder
         $lines[] = '    restart: unless-stopped';
         $lines[] = '    working_dir: /app';
         $lines[] = '    command: ' . self::inlineList((array) $preset['command']);
+        // O código da aplicação vive no diretório dela, e esse diretório é
+        // montado no container. O caminho relativo resolve para o diretório
+        // onde está este compose.yaml — um arquivo por aplicação, sem
+        // compartilhamento com o painel.
+        $lines[] = '    volumes:';
+        $lines[] = '      - .:/app';
 
         if ($variables !== []) {
             $lines[] = '    environment:';
