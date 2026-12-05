@@ -60,6 +60,17 @@ final class Config
         return $this->dataDir . '/env/variables.json';
     }
 
+    /**
+     * Diretório das aplicações publicadas.
+     *
+     * Cada aplicação tem um subdiretório com o `compose.yaml` — e nada mais:
+     * nenhum `.env` é criado aqui.
+     */
+    public function appsDir(): string
+    {
+        return $this->dataDir . '/apps';
+    }
+
     public function isProduction(): bool
     {
         return !$this->debug;

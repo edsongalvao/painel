@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Panel\Http;
 
 use Panel\Auth\User;
+use Panel\Deploy\DeployPlan;
 
 /**
  * Telas autenticadas do painel.
@@ -176,8 +177,12 @@ final class Pages
     /**
      * @param list<string> $filters
      */
-    public static function toolbar(string $searchPlaceholder, array $filters = [], string $primaryAction = ''): string
-    {
+    public static function toolbar(
+        string $searchPlaceholder,
+        array $filters = [],
+        string $primaryAction = '',
+        string $primaryActionHref = '',
+    ): string {
         $chips = '';
 
         foreach ($filters as $filter) {
@@ -185,10 +190,17 @@ final class Pages
                 . View::escape($filter) . '</button>';
         }
 
-        $action = $primaryAction === ''
-            ? ''
-            : '<button type="button" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90">'
-                . View::icon('plus', 'size-4') . View::escape($primaryAction) . '</button>';
+        $action = '';
+
+        if ($primaryAction !== '') {
+            $label = View::icon('plus', 'size-4') . View::escape($primaryAction);
+
+            $action = $primaryActionHref === ''
+                ? '<button type="button" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90">'
+                    . $label . '</button>'
+                : '<a href="' . View::escape($primaryActionHref)
+                    . '" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90">' . $label . '</a>';
+        }
 
         $searchIcon = self::searchIcon();
         $refreshIcon = self::refreshIcon();
@@ -418,6 +430,267 @@ final class Pages
         }
 
         return $html . '</div></div></details>';
+    }
+
+    /**
+     * Wizard de deploy.
+     *
+     * São quatro etapas: aplicação, exposição, variáveis e revisão. A tela
+     * nunca recebe o valor de uma variável — só o nome e a máscara — e o
+     * YAML gerado é mostrado na revisão com os nomes das variáveis, sem
+     * valores.
+     *
+     * @param list<array{id: string, label: string, image: string, command: string, port: int|null, description: string}> $presets
+     * @param list<array{name: string, value: string}> $variables
+     */
+    public static function deployWizard(array $presets, array $variables, bool $dockerAvailable): string
+    {
+        // O heredoc não executa chamadas de método: cada bloco é montado
+        // antes e apenas interpolado.
+        $rail = self::wizardRail();
+        $application = self::wizardStepApplication($presets);
+        $exposure = self::wizardStepExposure();
+        $variableStep = self::wizardStepVariables($variables);
+        $review = self::wizardStepReview();
+        $footer = self::wizardFooter();
+
+        $dockerWarning = $dockerAvailable
+            ? ''
+            : '<div class="mt-4" data-wizard-docker-warning>' . self::alert(
+                'O Docker Engine não está disponível neste host. A publicação vai falhar até que o Docker seja instalado.',
+                'warning'
+            ) . '</div>';
+
+        $icon = View::icon('box', 'size-5');
+
+        return <<<HTML
+        <section class="tp-card mt-6" data-deploy-wizard>
+            <header class="tp-card-header">
+                <div class="flex min-w-0 items-center gap-3">
+                    <span class="tp-env-mark">{$icon}</span>
+                    <div class="min-w-0">
+                        <h2 class="tp-card-title">Publicar aplicação</h2>
+                        <p class="tp-card-subtitle">Nenhum arquivo .env é criado: as variáveis são injetadas no ambiente do processo de deploy.</p>
+                    </div>
+                </div>
+            </header>
+            <div class="tp-card-body">
+                {$rail}
+                {$dockerWarning}
+                <div class="mt-5" data-wizard-error hidden role="alert"></div>
+                <div data-wizard-warning hidden class="mt-4"></div>
+                {$application}
+                {$exposure}
+                {$variableStep}
+                {$review}
+                {$footer}
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Trilha das etapas.
+     */
+    private static function wizardRail(): string
+    {
+        $steps = [
+            ['id' => 1, 'label' => 'Aplicação'],
+            ['id' => 2, 'label' => 'Exposição'],
+            ['id' => 3, 'label' => 'Variáveis'],
+            ['id' => 4, 'label' => 'Revisão'],
+        ];
+
+        $html = '<ol class="tp-wizard-rail">';
+
+        foreach ($steps as $step) {
+            $html .= '<li class="tp-wizard-step" data-wizard-rail="' . (int) $step['id'] . '">'
+                . '<span class="tp-wizard-dot">' . (int) $step['id'] . '</span>'
+                . '<span class="tp-wizard-step-label">' . View::escape($step['label']) . '</span>'
+                . '</li>';
+        }
+
+        return $html . '</ol>';
+    }
+
+    /**
+     * Etapa 1 — nome, identificador e preset.
+     *
+     * @param list<array{id: string, label: string, image: string, command: string, port: int|null, description: string}> $presets
+     */
+    private static function wizardStepApplication(array $presets): string
+    {
+        $cards = '';
+
+        foreach ($presets as $preset) {
+            $cards .= '<label class="tp-preset" data-preset-card="' . View::escape($preset['id']) . '">'
+                . '<input type="radio" name="preset" value="' . View::escape($preset['id'])
+                . '" class="mt-0.5 size-4 shrink-0 accent-primary" data-wizard-preset />'
+                . '<span class="min-w-0">'
+                . '<span class="block text-[13px] font-semibold">' . View::escape($preset['label']) . '</span>'
+                . '<span class="block tp-code text-[11px] text-base-content/50">'
+                . View::escape($preset['image']) . '</span>'
+                . '<span class="mt-1 block text-[12px] leading-relaxed text-base-content/60">'
+                . View::escape($preset['description']) . '</span>'
+                . '<span class="block tp-code text-[11px] text-base-content/40">'
+                . View::escape($preset['command']) . '</span>'
+                . '</span></label>';
+        }
+
+        return <<<HTML
+        <section class="tp-wizard-panel" data-wizard-step="1">
+            <div class="grid gap-4 md:grid-cols-2">
+                <label class="block">
+                    <span class="mb-1.5 block text-[13px] font-medium">Nome da aplicação</span>
+                    <input type="text" name="name" data-wizard-name required maxlength="64"
+                        placeholder="Loja virtual" autocomplete="off" class="input w-full" />
+                </label>
+                <label class="block">
+                    <span class="mb-1.5 block text-[13px] font-medium">Identificador</span>
+                    <input type="text" name="slug" data-wizard-slug maxlength="63"
+                        placeholder="loja-virtual" autocomplete="off" class="input w-full font-mono" />
+                    <span class="mt-1 block text-[11px] text-base-content/50">Usado no diretório e no nome do projeto Compose.</span>
+                </label>
+            </div>
+            <div class="mt-5">
+                <h3 class="text-[13px] font-medium">Preset</h3>
+                <div class="tp-preset-grid mt-2">{$cards}</div>
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Etapa 2 — domínio, porta pública e memória.
+     */
+    private static function wizardStepExposure(): string
+    {
+        $memoryOptions = '';
+
+        foreach (DeployPlan::MEMORY_OPTIONS as $memory) {
+            $memoryOptions .= '<option value="' . View::escape($memory) . '">'
+                . View::escape($memory) . '</option>';
+        }
+
+        return <<<HTML
+        <section class="tp-wizard-panel" data-wizard-step="2" hidden>
+            <div class="grid gap-4 md:grid-cols-3">
+                <label class="block">
+                    <span class="mb-1.5 block text-[13px] font-medium">Domínio</span>
+                    <input type="text" name="domain" placeholder="loja.exemplo.com" autocomplete="off"
+                        class="input w-full font-mono" />
+                    <span class="mt-1 block text-[11px] text-base-content/50">Opcional. Registrado no plano da aplicação.</span>
+                </label>
+                <label class="block">
+                    <span class="mb-1.5 block text-[13px] font-medium">Porta pública</span>
+                    <input type="number" name="public_port" min="1" max="65535" placeholder="8081"
+                        autocomplete="off" class="input w-full font-mono" />
+                    <span class="mt-1 block text-[11px] text-base-content/50">Vazio mantém a porta só na rede interna.</span>
+                </label>
+                <label class="block">
+                    <span class="mb-1.5 block text-[13px] font-medium">Memória do container</span>
+                    <select name="memory" class="select w-full">{$memoryOptions}</select>
+                    <span class="mt-1 block text-[11px] text-base-content/50">Limite aplicado pelo Docker Compose.</span>
+                </label>
+            </div>
+            <div class="mt-4">
+                <p class="text-[12px] leading-relaxed text-base-content/60">
+                    As portas 80 e 443 são reservadas ao proxy do painel. A rede interna
+                    <span class="tp-code">panel_internal_net</span> é criada pelo painel se ainda não existir.
+                </p>
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Etapa 3 — as variáveis que a aplicação recebe.
+     *
+     * @param list<array{name: string, value: string}> $variables
+     */
+    private static function wizardStepVariables(array $variables): string
+    {
+        if ($variables === []) {
+            $empty = '<div class="mt-4">' . self::emptyState(
+                'braces',
+                'Nenhuma variável cifrada disponível',
+                'As variáveis da aplicação saem do store cifrado do painel. Cadastre-as antes de publicar.',
+                ['AES-256-GCM', 'limite de 200'],
+                'Gerencie as variáveis em Servidor › Variáveis.'
+            ) . '</div>';
+
+            return '<section class="tp-wizard-panel" data-wizard-step="3" hidden>' . $empty . '</section>';
+        }
+
+        $options = '';
+
+        foreach ($variables as $variable) {
+            $name = View::escape($variable['name']);
+            $masked = View::escape($variable['value']);
+
+            $options .= '<label class="tp-variable">'
+                . '<input type="checkbox" value="' . $name . '" data-wizard-variable '
+                . 'class="size-4 shrink-0 accent-primary" />'
+                . '<span class="tp-env-key">' . $name . '</span>'
+                . '<span class="tp-code ml-auto text-base-content/40">' . $masked . '</span>'
+                . '</label>';
+        }
+
+        return <<<HTML
+        <section class="tp-wizard-panel" data-wizard-step="3" hidden>
+            <p class="text-[13px] leading-relaxed text-base-content/60">
+                Marque as variáveis que a aplicação recebe. O valor viaja pela entrada padrão do
+                wrapper e é injetado no ambiente do processo de deploy: ele não entra no
+                <span class="tp-code">compose.yaml</span> nem em nenhum arquivo.
+            </p>
+            <div class="tp-variable-list mt-3">{$options}</div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Etapa 4 — revisão do plano.
+     */
+    private static function wizardStepReview(): string
+    {
+        return <<<HTML
+        <section class="tp-wizard-panel" data-wizard-step="4" hidden>
+            <div class="tp-detail" data-wizard-summary></div>
+            <h3 class="mt-5 text-[13px] font-medium">compose.yaml</h3>
+            <p class="mt-1 text-[12px] text-base-content/50">
+                O arquivo gerado traz o nome das variáveis, nunca o valor.
+            </p>
+            <pre class="tp-code-block mt-2" data-wizard-compose></pre>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Rodapé do wizard.
+     */
+    private static function wizardFooter(): string
+    {
+        $backIcon = View::icon('chevron', 'size-4');
+        $nextIcon = View::icon('chevron', 'size-4');
+
+        return <<<HTML
+        <div class="tp-wizard-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-wizard-back>
+                <span class="rotate-180">{$backIcon}</span>Voltar
+            </button>
+            <div class="ml-auto flex items-center gap-2">
+                <span class="tp-code text-[11px] text-base-content/40" data-wizard-progress>Etapa 1 de 4</span>
+                <button type="button" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90"
+                    data-wizard-next>
+                    Continuar{$nextIcon}
+                </button>
+                <button type="button" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90"
+                    data-wizard-apply hidden>
+                    Publicar aplicação
+                </button>
+            </div>
+        </div>
+        HTML;
     }
 
     /**

@@ -490,6 +490,67 @@
 	.tp-env-drawer-panel {
 		@apply h-full w-full max-w-md overflow-y-auto border-l border-base-300 bg-base-100 shadow-xl;
 	}
+
+	/* Wizard de deploy. */
+	.tp-wizard-rail {
+		@apply flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-base-300 pb-3;
+	}
+
+	.tp-wizard-step {
+		@apply flex items-center gap-2 text-[12px] font-medium text-base-content/40 transition-colors duration-[180ms];
+	}
+
+	.tp-wizard-step.is-active {
+		@apply text-base-content;
+	}
+
+	.tp-wizard-step.is-done {
+		@apply text-base-content/70;
+	}
+
+	.tp-wizard-dot {
+		@apply flex size-6 items-center justify-center rounded-full border border-base-300 bg-base-200 text-[11px] font-semibold;
+	}
+
+	.tp-wizard-step.is-active .tp-wizard-dot {
+		@apply border-base-content/30 bg-base-content text-base-100;
+	}
+
+	.tp-wizard-step.is-done .tp-wizard-dot {
+		@apply border-primary/40 bg-primary/10 text-primary;
+	}
+
+	.tp-wizard-panel {
+		@apply mt-5;
+	}
+
+	.tp-preset-grid {
+		@apply grid gap-3 md:grid-cols-2;
+	}
+
+	.tp-preset {
+		@apply flex cursor-pointer items-start gap-3 rounded-xl border border-base-300 bg-base-200/40 p-3 transition-colors duration-[180ms] hover:border-base-content/20;
+	}
+
+	.tp-preset.is-selected {
+		@apply border-primary/50 bg-primary/10;
+	}
+
+	.tp-variable-list {
+		@apply divide-y divide-base-300 overflow-hidden rounded-xl border border-base-300;
+	}
+
+	.tp-variable {
+		@apply flex cursor-pointer items-center gap-3 px-3 py-2.5 text-[13px] transition-colors duration-[180ms] hover:bg-base-300/40;
+	}
+
+	.tp-wizard-actions {
+		@apply mt-6 flex items-center gap-2 border-t border-base-300 pt-4;
+	}
+
+	.tp-code-block {
+		@apply max-h-96 overflow-auto rounded-xl border border-base-300 bg-base-200/60 p-4 font-mono text-[12px] leading-relaxed text-base-content/80;
+	}
 }
 
 @layer utilities {

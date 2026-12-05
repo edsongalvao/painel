@@ -299,6 +299,36 @@ $assert(
     $fails(static fn () => EnvCipher::loadKeyFile($fixture . '/inexistente.key'))
 );
 
+// A chave é lida byte a byte: um trim() cortaria uma chave que comece ou
+// termine com um byte de espaço, o que acontece em cerca de 7% das chaves
+// sorteadas.
+$edgeKey = "\x20" . str_repeat('k', 30) . "\n";
+$edgePath = $fixture . '/config/edge.key';
+
+file_put_contents($edgePath, $edgeKey);
+
+if ($posix) {
+    chmod($edgePath, 0600);
+}
+
+$assert(
+    'chave com byte de espaço nas pontas é lida inteira',
+    EnvCipher::loadKeyFile($edgePath) === $edgeKey
+);
+
+$newlinePath = $fixture . '/config/newline.key';
+
+file_put_contents($newlinePath, str_repeat('k', 32) . "\n");
+
+if ($posix) {
+    chmod($newlinePath, 0600);
+}
+
+$assert(
+    'chave com quebra de linha no fim é lida',
+    EnvCipher::loadKeyFile($newlinePath) === str_repeat('k', 32)
+);
+
 if ($posix) {
     $loose = $fixture . '/solta.key';
     file_put_contents($loose, str_repeat('k', 32));

@@ -119,6 +119,8 @@ ensure_user() {
 ensure_directories() {
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR"
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/data"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/data/apps"
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/data/env"
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/public"
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_DIR/public/assets"
     install -d -m 0750 -o root -g "$PANEL_USER" "$PANEL_CONFIG_DIR"
@@ -475,7 +477,14 @@ install_wrapper() {
     install -m 0750 -o root -g root \
         "$PANEL_DIR/bin/panel-wrapper.sh" /usr/local/bin/panel-wrapper
 
-    printf '%s\n' "${PANEL_USER} ALL=(root) NOPASSWD: /usr/local/bin/panel-wrapper *" > /etc/sudoers.d/panel-wrapper
+    # O `!use_pty` desliga o pseudo-terminal do sudo para este comando: as
+    # variáveis da aplicação chegam pela entrada padrão e precisam passar sem
+    # eco, sem modo de linha e sem alteração de bytes.
+    {
+        printf '%s\n' "Defaults!/usr/local/bin/panel-wrapper !use_pty"
+        printf '%s\n' "${PANEL_USER} ALL=(root) NOPASSWD: /usr/local/bin/panel-wrapper *"
+    } > /etc/sudoers.d/panel-wrapper
+
     chmod 0440 /etc/sudoers.d/panel-wrapper
     visudo -cf /etc/sudoers.d/panel-wrapper >/dev/null \
         || die "a configuração de sudoers é inválida"

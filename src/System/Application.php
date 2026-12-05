@@ -8,6 +8,11 @@ use Panel\Audit\AuditLogger;
 use Panel\Auth\AuthService;
 use Panel\Auth\User;
 use Panel\Database\Database;
+use Panel\Deploy\DeployException;
+use Panel\Deploy\DeployService;
+use Panel\Deploy\Preset;
+use Panel\Deploy\Wrapper;
+use Panel\Deploy\WrapperRunner;
 use Panel\Http\Request;
 use Panel\Http\Response;
 use Panel\Http\Router;
@@ -65,6 +70,9 @@ final class Application
 
     private MetricsStream $stream;
 
+    /** Wrapper usado no deploy; substituído nos testes. */
+    private ?WrapperRunner $deployWrapper = null;
+
     /* Estado da requisição — descartado em terminate(). */
     private ?User $user = null;
 
@@ -105,7 +113,7 @@ final class Application
         $this->startedAt = microtime(true);
     }
 
-    public static function create(string $panelDir): self
+    public static function create(string $panelDir, ?WrapperRunner $wrapper = null): self
     {
         $config = Config::fromEnvironment($panelDir);
 
@@ -149,6 +157,8 @@ final class Application
             $stream,
         );
 
+        $application->deployWrapper = $wrapper;
+
         $application->registerRoutes();
 
         return $application;
@@ -157,8 +167,11 @@ final class Application
     /**
      * Cria a aplicação sobre um banco já existente (usado pelos testes).
      */
-    public static function createWithDatabase(string $panelDir, Database $database): self
-    {
+    public static function createWithDatabase(
+        string $panelDir,
+        Database $database,
+        ?WrapperRunner $wrapper = null,
+    ): self {
         $config = Config::fromEnvironment($panelDir);
 
         $database->migrate();
@@ -199,6 +212,8 @@ final class Application
             $services,
             $stream,
         );
+
+        $application->deployWrapper = $wrapper;
 
         $application->registerRoutes();
 
@@ -280,6 +295,22 @@ final class Application
         return new EnvStore(
             EnvCipher::ensureKeyFile($this->config->envKeyPath(), $this->config->publicDir),
             $this->config->envStorePath(),
+        );
+    }
+
+    /**
+     * Serviço de deploy.
+     *
+     * O serviço é criado por requisição: ele carrega o store cifrado, o
+     * wrapper privilegiado e o diretório de aplicações.
+     */
+    public function deployService(): DeployService
+    {
+        return new DeployService(
+            $this->database,
+            $this->envStore(),
+            $this->deployWrapper ?? new Wrapper(),
+            $this->config->appsDir(),
         );
     }
 
@@ -425,6 +456,7 @@ final class Application
         $this->router->post('/reauth', fn (Request $request): Response => $this->processReauth($request), requiresAuth: true);
 
         $this->router->get('/apps', fn (): Response => $this->renderApps(), GateService::PERMISSION_APP_SAVE);
+        $this->router->get('/apps/nova', fn (): Response => $this->renderDeployWizard(), GateService::PERMISSION_APP_SAVE);
         $this->router->get('/domains', fn (): Response => $this->renderDomains(), GateService::PERMISSION_EXPOSURE_MANAGE);
         $this->router->get('/usuarios', fn (): Response => $this->renderUsers(), GateService::PERMISSION_USERS_MANAGE);
         $this->router->get('/sessoes', fn (): Response => $this->renderSessions(), GateService::PERMISSION_USERS_MANAGE);
@@ -445,6 +477,12 @@ final class Application
         $this->router->post('/api/variables/delete', fn (Request $request): Response => $this->deleteVariable($request), GateService::PERMISSION_SETTINGS_MANAGE);
         $this->router->post('/api/variables/clear', fn (Request $request): Response => $this->clearVariables($request), GateService::PERMISSION_SETTINGS_MANAGE);
         $this->router->post('/api/variables/paste', fn (Request $request): Response => $this->pasteVariables($request), GateService::PERMISSION_SETTINGS_MANAGE);
+
+        // Wizard de deploy: o plano é recalculado no servidor a cada passo, e
+        // a publicação injeta as variáveis no ambiente do processo do Compose
+        // sem gravá-las em disco.
+        $this->router->post('/api/deploy/plan', fn (Request $request): Response => $this->planDeploy($request), GateService::PERMISSION_APP_SAVE);
+        $this->router->post('/api/deploy/apply', fn (Request $request): Response => $this->applyDeploy($request), GateService::PERMISSION_APP_SAVE);
 
         $this->router->get(
             '/api/metrics',
@@ -628,7 +666,12 @@ final class Application
 
         $content = Pages::pageHeader('Aplicações', 'Aplicações Docker Compose gerenciadas pelo painel.')
             . '<div class="tp-card mt-6"><div class="tp-card-body">'
-            . Pages::toolbar('Buscar por nome, descrição ou ID…', ['Todos', 'Online', 'Offline'], 'Nova aplicação')
+            . Pages::toolbar(
+                'Buscar por nome, descrição ou ID…',
+                ['Todos', 'Online', 'Offline'],
+                'Nova aplicação',
+                '/apps/nova'
+            )
             . '</div></div>'
             . '<div class="tp-card mt-4"><div class="tp-card-body">'
             . ($rows === []
@@ -1175,13 +1218,146 @@ final class Application
     }
 
     /**
+     * Tela do wizard de deploy.
+     *
+     * A tela nunca recebe valor de variável: as opções trazem a máscara, e o
+     * nome é o que o servidor recebe de volta no formulário.
+     */
+    private function renderDeployWizard(): Response
+    {
+        $presets = [];
+
+        foreach (Preset::all() as $preset) {
+            $presets[] = [
+                'id' => $preset['id'],
+                'label' => $preset['label'],
+                'image' => $preset['image'],
+                'command' => implode(' ', $preset['command']),
+                'port' => $preset['port'],
+                'description' => $preset['description'],
+            ];
+        }
+
+        $variables = [];
+        $dockerAvailable = false;
+
+        try {
+            $store = $this->envStore();
+
+            foreach ($store->masked() as $name => $value) {
+                $variables[] = ['name' => $name, 'value' => $value];
+            }
+
+            $dockerAvailable = (new Wrapper())->dockerAvailable();
+        } catch (\Throwable) {
+            $variables = [];
+        }
+
+        $content = Pages::pageHeader(
+            'Nova aplicação',
+            'Publique um container com Docker Compose, sem gravar nenhuma variável em disco.'
+        )
+            . Pages::deployWizard($presets, $variables, $dockerAvailable);
+
+        return $this->render('apps', 'Nova aplicação', $content);
+    }
+
+    /**
+     * Monta o plano de deploy a partir do formulário.
+     *
+     * O plano é sempre recalculado no servidor: o navegador não envia YAML,
+     * nem valores, nem comandos.
+     */
+    private function planDeploy(Request $request): Response
+    {
+        $service = $this->deployService();
+
+        try {
+            $plan = $service->plan($this->deployInput($request));
+        } catch (DeployException $exception) {
+            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+        }
+
+        return Response::json([
+            'status' => 'ok',
+            'plan' => $plan->toArray(),
+            'warnings' => $service->warnings($plan),
+        ]);
+    }
+
+    /**
+     * Publica a aplicação.
+     */
+    private function applyDeploy(Request $request): Response
+    {
+        $service = $this->deployService();
+
+        try {
+            $plan = $service->plan($this->deployInput($request));
+            $result = $service->apply($plan);
+        } catch (DeployException $exception) {
+            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+        } catch (\Throwable) {
+            return Response::json(
+                ['status' => 'error', 'message' => 'Falha inesperada na publicação da aplicação.'],
+                500
+            );
+        }
+
+        $this->audit->record(
+            $this->user?->id,
+            'deploy.applied',
+            $plan->slug,
+            $request->clientIp(),
+            [
+                'preset' => $plan->preset['id'],
+                'public_port' => $plan->publicPort,
+                // Só os nomes: nenhum valor entra no registro de auditoria.
+                'variables' => $plan->variables,
+            ]
+        );
+
+        return Response::json(['status' => 'ok', 'app' => $result]);
+    }
+
+    /**
+     * Os dados do formulário de deploy.
+     *
+     * As variáveis chegam como uma lista separada por vírgula: o nome de uma
+     * variável de ambiente nunca contém vírgula.
+     *
+     * @return array<string, mixed>
+     */
+    private function deployInput(Request $request): array
+    {
+        $variables = [];
+
+        foreach (explode(',', (string) $request->post('variables', '')) as $name) {
+            $name = trim($name);
+
+            if ($name !== '') {
+                $variables[] = $name;
+            }
+        }
+
+        return [
+            'name' => (string) $request->post('name', ''),
+            'slug' => (string) $request->post('slug', ''),
+            'preset' => (string) $request->post('preset', ''),
+            'domain' => (string) $request->post('domain', ''),
+            'public_port' => (string) $request->post('public_port', ''),
+            'memory' => (string) $request->post('memory', ''),
+            'variables' => $variables,
+        ];
+    }
+
+    /**
      * Cabeçalho do recurso host.
      *
      * @param array<string, mixed> $snapshot
      * @param list<array{name: string, label: string, status: string, detail: string}> $services
      */
-    private function hostHeader(array $snapshot, array $services): string
-    {
+    private function hostHeader(array $snapshot, array $services): string    {
         $hostname = (string) gethostname();
         $online = true;
 

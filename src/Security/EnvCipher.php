@@ -147,7 +147,17 @@ final class EnvCipher
             throw new RuntimeException('Não foi possível ler o arquivo de chave: ' . $path);
         }
 
-        $key = trim($contents);
+        $key = $contents;
+
+        // A chave é usada byte a byte: um trim() cortaria uma chave que
+        // comece ou termine com um byte de espaço — o que acontece em cerca
+        // de 7% das chaves sorteadas. Só a quebra de linha de um arquivo
+        // escrito com `echo` é tolerada.
+        if (strlen($key) === self::KEY_BYTES + 1 && str_ends_with($key, "\n")) {
+            $key = substr($key, 0, self::KEY_BYTES);
+        } elseif (strlen($key) === self::KEY_BYTES + 2 && str_ends_with($key, "\r\n")) {
+            $key = substr($key, 0, self::KEY_BYTES);
+        }
 
         if (strlen($key) !== self::KEY_BYTES) {
             throw new RuntimeException(

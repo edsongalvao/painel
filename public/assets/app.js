@@ -384,6 +384,379 @@
 		});
 	}
 
+	/**
+	 * Wizard de deploy.
+	 *
+	 * O navegador nunca monta o YAML nem envia valores: ele manda os campos do
+	 * formulário e o servidor responde com o plano. A prévia mostra o
+	 * compose.yaml com os nomes das variáveis — o valor não existe fora do
+	 * store cifrado.
+	 */
+	function deployWizard() {
+		var wizard = document.querySelector('[data-deploy-wizard]');
+
+		if (!wizard) {
+			return;
+		}
+
+		var total = 4;
+		var step = 1;
+		var slugTouched = false;
+		var busy = false;
+
+		function token() {
+			var meta = document.querySelector('meta[name="csrf-token"]');
+
+			return meta ? (meta.getAttribute('content') || '') : '';
+		}
+
+		function post(url, body) {
+			var data = new FormData();
+
+			data.append('_token', token());
+
+			Object.keys(body || {}).forEach(function (key) {
+				data.append(key, body[key]);
+			});
+
+			return fetch(url, {
+				method: 'POST',
+				body: data,
+				credentials: 'same-origin',
+				headers: { 'X-Requested-With': 'XMLHttpRequest' }
+			}).then(function (response) {
+				return response.json().catch(function () {
+					return { status: 'error', message: 'Resposta inesperada do servidor.' };
+				});
+			});
+		}
+
+		function escapeHtml(value) {
+			return String(value === null || value === undefined ? '' : value)
+				.replace(/&/g, '&amp;')
+				.replace(/</g, '&lt;')
+				.replace(/>/g, '&gt;')
+				.replace(/"/g, '&quot;')
+				.replace(/'/g, '&#39;');
+		}
+
+		function slugify(value) {
+			return String(value || '')
+				.toLowerCase()
+				.normalize('NFD')
+				.replace(/[\u0300-\u036f]/g, '')
+				.replace(/[^a-z0-9]+/g, '-')
+				.replace(/-+/g, '-')
+				.replace(/^-+|-+$/g, '')
+				.slice(0, 63);
+		}
+
+		function field(name) {
+			var input = wizard.querySelector('[name="' + name + '"]');
+
+			return input ? (input.value || '') : '';
+		}
+
+		function checkedValue(name) {
+			var inputs = wizard.querySelectorAll('[name="' + name + '"]');
+
+			for (var index = 0; index < inputs.length; index++) {
+				if (inputs[index].checked) {
+					return inputs[index].value;
+				}
+			}
+
+			return '';
+		}
+
+		function selectedVariables() {
+			var names = [];
+			var boxes = wizard.querySelectorAll('[data-wizard-variable]');
+
+			for (var index = 0; index < boxes.length; index++) {
+				if (boxes[index].checked) {
+					names.push(boxes[index].value);
+				}
+			}
+
+			return names;
+		}
+
+		function payload() {
+			return {
+				name: field('name'),
+				slug: field('slug'),
+				preset: checkedValue('preset'),
+				domain: field('domain'),
+				public_port: field('public_port'),
+				memory: field('memory'),
+				variables: selectedVariables().join(',')
+			};
+		}
+
+		function showError(message) {
+			var box = wizard.querySelector('[data-wizard-error]');
+
+			if (!box) {
+				return;
+			}
+
+			box.textContent = message || '';
+			box.hidden = !message;
+			box.className = message
+				? 'mt-5 tp-alert tp-alert-danger'
+				: 'mt-5';
+		}
+
+		function renderWarnings(warnings) {
+			var box = wizard.querySelector('[data-wizard-warning]');
+
+			if (!box) {
+				return;
+			}
+
+			if (!warnings || warnings.length === 0) {
+				box.innerHTML = '';
+				box.hidden = true;
+
+				return;
+			}
+
+			var html = '';
+
+			for (var index = 0; index < warnings.length; index++) {
+				html += '<div class="tp-alert tp-alert-warning">' + escapeHtml(warnings[index]) + '</div>';
+			}
+
+			box.innerHTML = html;
+			box.hidden = false;
+		}
+
+		function renderPlan(plan, warnings) {
+			var summary = wizard.querySelector('[data-wizard-summary]');
+			var compose = wizard.querySelector('[data-wizard-compose]');
+
+			if (summary) {
+				var rows = [
+					['Nome', plan.name],
+					['Identificador', plan.slug],
+					['Preset', plan.preset.label],
+					['Imagem', plan.preset.image],
+					['Porta pública', plan.public_port ? String(plan.public_port) : 'Somente rede interna'],
+					['Memória', plan.memory],
+					['Variáveis', plan.variables && plan.variables.length ? plan.variables.join(', ') : 'Nenhuma']
+				];
+				var html = '';
+
+				for (var index = 0; index < rows.length; index++) {
+					html += '<div class="tp-detail-row"><span class="tp-detail-label">'
+						+ escapeHtml(rows[index][0]) + '</span><span class="tp-code">'
+						+ escapeHtml(rows[index][1]) + '</span></div>';
+				}
+
+				summary.innerHTML = html;
+			}
+
+			if (compose) {
+				compose.textContent = plan.compose || '';
+			}
+
+			renderWarnings(warnings);
+		}
+
+		function refreshPlan() {
+			return post('/api/deploy/plan', payload()).then(function (result) {
+				if (result.status !== 'ok') {
+					showError(result.message || 'Não foi possível montar o plano.');
+
+					return null;
+				}
+
+				showError('');
+				renderPlan(result.plan, result.warnings || []);
+
+				return result.plan;
+			});
+		}
+
+		function show(target) {
+			step = target;
+
+			var panels = wizard.querySelectorAll('[data-wizard-step]');
+
+			for (var index = 0; index < panels.length; index++) {
+				panels[index].hidden = Number(panels[index].getAttribute('data-wizard-step')) !== step;
+			}
+
+			var rail = wizard.querySelectorAll('[data-wizard-rail]');
+
+			for (var item = 0; item < rail.length; item++) {
+				var id = Number(rail[item].getAttribute('data-wizard-rail'));
+
+				rail[item].classList.toggle('is-active', id === step);
+				rail[item].classList.toggle('is-done', id < step);
+			}
+
+			var progress = wizard.querySelector('[data-wizard-progress]');
+
+			if (progress) {
+				progress.textContent = 'Etapa ' + step + ' de ' + total;
+			}
+
+			var back = wizard.querySelector('[data-wizard-back]');
+			var next = wizard.querySelector('[data-wizard-next]');
+			var apply = wizard.querySelector('[data-wizard-apply]');
+
+			if (back) {
+				back.disabled = step === 1;
+			}
+
+			if (next) {
+				next.hidden = step === total;
+			}
+
+			if (apply) {
+				apply.hidden = step !== total;
+			}
+		}
+
+		function validate(stepNumber) {
+			if (stepNumber === 1) {
+				var name = field('name').trim();
+
+				if (name.length < 2) {
+					showError('Dê um nome com pelo menos dois caracteres à aplicação.');
+
+					return false;
+				}
+
+				if (!checkedValue('preset')) {
+					showError('Escolha um preset para a aplicação.');
+
+					return false;
+				}
+			}
+
+			if (stepNumber === 2) {
+				var port = field('public_port').trim();
+
+				if (port !== '') {
+					if (!/^[0-9]{1,5}$/.test(port)) {
+						showError('A porta pública deve ser um número.');
+
+						return false;
+					}
+
+					if (Number(port) < 1 || Number(port) > 65535) {
+						showError('A porta pública está fora do intervalo permitido.');
+
+						return false;
+					}
+
+					if (port === '80' || port === '443') {
+						showError('As portas 80 e 443 são reservadas ao proxy do painel.');
+
+						return false;
+					}
+				}
+			}
+
+			showError('');
+
+			return true;
+		}
+
+		function setBusy(value) {
+			busy = value;
+
+			var buttons = wizard.querySelectorAll('[data-wizard-next], [data-wizard-apply], [data-wizard-back]');
+
+			for (var index = 0; index < buttons.length; index++) {
+				buttons[index].disabled = value;
+			}
+		}
+
+		var nameInput = wizard.querySelector('[data-wizard-name]');
+		var slugInput = wizard.querySelector('[data-wizard-slug]');
+
+		if (nameInput) {
+			nameInput.addEventListener('input', function () {
+				if (!slugTouched) {
+					slugInput.value = slugify(nameInput.value);
+				}
+			});
+		}
+
+		if (slugInput) {
+			slugInput.addEventListener('input', function () {
+				slugTouched = slugInput.value.trim() !== '';
+			});
+		}
+
+		var presetInputs = wizard.querySelectorAll('[data-wizard-preset]');
+
+		for (var presetIndex = 0; presetIndex < presetInputs.length; presetIndex++) {
+			presetInputs[presetIndex].addEventListener('change', function (event) {
+				var cards = wizard.querySelectorAll('[data-preset-card]');
+
+				for (var index = 0; index < cards.length; index++) {
+					cards[index].classList.toggle('is-selected', cards[index] === event.target.closest('[data-preset-card]'));
+				}
+			});
+		}
+
+		var backButton = wizard.querySelector('[data-wizard-back]');
+		var nextButton = wizard.querySelector('[data-wizard-next]');
+		var applyButton = wizard.querySelector('[data-wizard-apply]');
+
+		if (backButton) {
+			backButton.addEventListener('click', function () {
+				if (step > 1) {
+					show(step - 1);
+				}
+			});
+		}
+
+		if (nextButton) {
+			nextButton.addEventListener('click', function () {
+				if (busy || !validate(step)) {
+					return;
+				}
+
+				if (step < total) {
+					show(step + 1);
+				}
+
+				refreshPlan();
+			});
+		}
+
+		if (applyButton) {
+			applyButton.addEventListener('click', function () {
+				if (busy) {
+					return;
+				}
+
+				setBusy(true);
+				showError('');
+
+				post('/api/deploy/apply', payload()).then(function (result) {
+					setBusy(false);
+
+					if (result.status === 'ok') {
+						window.location.href = '/apps';
+
+						return;
+					}
+
+					showError(result.message || 'Falha ao publicar a aplicação.');
+				});
+			});
+		}
+
+		show(1);
+	}
+
 	document.addEventListener('DOMContentLoaded', function () {
 		applyTheme(currentTheme());
 
@@ -416,5 +789,7 @@
 		if (document.querySelector('[data-metric-card]')) {
 			connectTelemetry();
 		}
+
+		deployWizard();
 	});
 })();

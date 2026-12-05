@@ -138,6 +138,21 @@ final class Migrator
             )
             SQL,
         ],
+        2 => [
+            // As variáveis que cada aplicação recebe. O valor NÃO fica aqui:
+            // ele vive cifrado no EnvStore, e o deploy o injeta no ambiente
+            // do processo do Docker Compose. A tabela guarda só a ligação.
+            <<<'SQL'
+            CREATE TABLE app_variables (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (app_id, name)
+            )
+            SQL,
+            'CREATE INDEX idx_app_variables_app ON app_variables (app_id)',
+        ],
     ];
 
     public function __construct(private readonly Database $database)
