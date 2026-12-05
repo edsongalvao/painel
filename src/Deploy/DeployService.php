@@ -99,6 +99,19 @@ final class DeployService
             throw new DeployException('Já existe uma aplicação com o identificador "' . $plan->slug . '".');
         }
 
+        // Conflito de porta bloqueia a publicação: subir um container cuja
+        // porta já está em escuta só produziria um erro do Docker mais
+        // tarde, sem explicação.
+        if ($plan->publicPort !== null) {
+            $inUse = $this->wrapper->portInUse($plan->publicPort);
+
+            if ($inUse === true) {
+                throw new DeployException(
+                    'A porta ' . $plan->publicPort . ' já está em escuta neste host. Escolha outra porta.'
+                );
+            }
+        }
+
         $values = [];
 
         foreach ($plan->variables as $name) {

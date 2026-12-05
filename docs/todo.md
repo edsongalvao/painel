@@ -202,21 +202,21 @@ Worker. A detecção passou a acontecer antes da criação da aplicação, e o
 diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
 
 - [ ] Implementar wizard `proxy`
-- [ ] Implementar wizard `compose`
+- [x] Implementar wizard `compose`
 - [ ] Implementar wizard `static_php`
-- [ ] Implementar preset `php-frankenphp`
-- [ ] Implementar preset `node-api`
-- [ ] Implementar preset `python-asgi`
-- [ ] Implementar preset `queue-worker`
-- [ ] Criar rede `panel_internal_net`
-- [ ] Gerar Docker Compose válido
-- [ ] Validar nomes e imagens Docker
+- [x] Implementar preset `php-frankenphp`
+- [x] Implementar preset `node-api`
+- [x] Implementar preset `python-asgi`
+- [x] Implementar preset `queue-worker`
+- [x] Criar rede `panel_internal_net`
+- [x] Gerar Docker Compose válido
+- [x] Validar nomes e imagens Docker
 - [ ] Gerar configuração de domínio
 - [ ] Suportar SSL automático
 - [ ] Detectar porta 80 ocupada
 - [ ] Detectar porta 443 ocupada
-- [ ] Detectar portas de aplicação ocupadas
-- [ ] Bloquear ativação em conflito
+- [x] Detectar portas de aplicação ocupadas
+- [x] Bloquear ativação em conflito
 - [ ] Preservar Caddy existente
 - [ ] Preservar proxy Nginx existente
 - [ ] Preservar certificados existentes
@@ -224,8 +224,8 @@ diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
 - [x] Implementar AES-256-GCM
 - [x] Armazenar chave fora do webroot
 - [x] Configurar chave com permissão 0600
-- [ ] Evitar `.env` persistente em novos deploys
-- [ ] Injetar variáveis no processo de deploy sem incluí-las no YAML
+- [x] Evitar `.env` persistente em novos deploys
+- [x] Injetar variáveis no processo de deploy sem incluí-las no YAML
 - [x] Impedir segredos em logs, respostas e argumentos de processo
 
 O `EnvCipher` cifra as variáveis de ambiente com **AES-256-GCM** e o `EnvStore`
@@ -245,13 +245,67 @@ só sai por pedido explícito (`env:get --reveal`). Nenhuma escrita de log receb
 valor em claro.
 
 Validado na VPS real (Debian 12, FrankenPHP v1.14.1, PHP 8.6): `tests/phase6.php`
-com **73 verificações e 0 falhas** — as três checagens de modo POSIX só rodam
+com **134 verificações e 0 falhas** — as três checagens de modo POSIX só rodam
 fora do Windows — e o fluxo completo pelo CLI, com a chave em `0600`, o store em
 `0600`, o arquivo em disco sem nenhum texto claro e o segredo ausente de
 `ps` e de `/proc/*/cmdline`.
 
-Ficam pendentes os dois itens de deploy, que dependem do wizard: evitar `.env`
-persistente e injetar as variáveis no processo de deploy sem incluí-las no YAML.
+O wizard de deploy (`/apps/nova`) chegou na sequência: são quatro etapas —
+aplicação, exposição, variáveis e revisão — e o plano é **recalculado no
+servidor** a cada passo. O navegador manda os campos do formulário e recebe o
+`compose.yaml` pronto; ele nunca monta YAML, nunca envia valor e nunca decide
+o que o container recebe.
+
+As duas propriedades do deploy estão travadas por teste:
+
+- **Nenhum `.env` persistente.** O diretório da aplicação (`data/apps/<slug>`)
+  recebe só o `compose.yaml` — e, no preset PHP, o `Caddyfile`. Um `.env` que
+  exista ali é removido na publicação, e o Compose é chamado com
+  `--env-file /dev/null`, para que nem um `.env` deixado no diretório do projeto
+  seja lido.
+- **Nenhum valor no YAML.** O bloco `environment:` do `compose.yaml` traz
+  apenas o **nome** de cada variável. O valor sai do `EnvStore` já decifrado em
+  memória, viaja pela **entrada padrão** do wrapper em `NOME<TAB>base64(valor)`
+  e é injetado no ambiente do processo do `docker compose`. Ele não vai para
+  arquivo, não vai para o YAML e não aparece em nenhum argumento de processo.
+
+O caminho privilegiado é o mesmo wrapper de sempre (`/usr/local/bin/panel-wrapper`),
+com um subcomando novo, `deploy`, que aceita apenas um identificador validado
+e monta o caminho do diretório sozinho. O wrapper decodifica cada valor e o
+exporta no ambiente do Compose; a rede `panel_internal_net` é criada por ele se
+ainda não existir. O `sudoers` ganhou a regra `!use_pty` para este comando:
+sem o pseudo-terminal, o payload chega sem eco e sem alteração de bytes.
+
+O plano valida nome, identificador, preset, porta, memória, domínio e nomes de
+variável antes de qualquer escrita. A porta pública em uso **bloqueia** a
+publicação, e as portas 80 e 443 são reservadas ao proxy do painel. A aplicação
+e as variáveis que ela recebe ficam registradas (`apps` e `app_variables`), e o
+deploy é auditado — com os nomes das variáveis, nunca com os valores.
+
+Validado na VPS real (Debian 12, FrankenPHP v1.14.1, PHP 8.6):
+
+- `tests/deploy.php` com **117 verificações e 0 falhas** — o caminho do serviço
+  de deploy, o contrato do YAML, a tela e a API do wizard;
+- `bin/verify-deploy.sh --com-stub` com **26 verificações e 0 falhas** — o
+  caminho completo, navegador → painel → wrapper → Compose, com um stub de
+  `docker` que registra o que o processo do Compose recebeu no ambiente. O
+  verificador confere que não existe `.env` em lugar nenhum, que o YAML não
+  traz o valor, que a variável chega intacta ao ambiente do Compose e que o
+  segredo não aparece em `argv`, em `/proc/*/cmdline`, no banco, nos logs nem
+  no arquivo de variáveis.
+
+A validação na VPS encontrou três defeitos que o teste local, com o wrapper
+simulado, não alcançaria: o canal de variáveis perdia a última linha (o `read`
+do bash só entrega o registro com quebra de linha); a migração 2 morria no
+Worker, porque cada thread constrói a aplicação no seu processo e as quatro
+sobem juntas (agora todos os comandos usam `IF NOT EXISTS`); e o `sudo` não
+conseguia elevar o processo do painel, porque no systemd 252 várias proteções
+da unit ligam o bit `NoNewPrivileges` por conta própria — a unit documenta
+agora quais ficam desligadas e por quê.
+
+Ficam pendentes os wizards `proxy` e `static_php`, a configuração de domínio
+gerada (com a preservação do Caddy, do Nginx e dos certificados existentes) e
+o SSL automático.
 
 A tela de variáveis é a aba **Variáveis** do drill-down do servidor
 (`/host/variaveis`), com o contador `0/200` no cabeçalho. O HTML nunca traz o

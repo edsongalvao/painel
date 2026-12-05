@@ -452,6 +452,28 @@ $joined = implode(' | ', $warnings);
 $assert('avisa quando o Docker não está disponível', str_contains($joined, 'Docker Engine'), $joined);
 $assert('avisa quando a porta está ocupada', str_contains($joined, '8081'), $joined);
 
+echo "\nConflito de porta bloqueia a publicação\n";
+
+$wrapper->dockerAvailable = true;
+$wrapper->ports = [8099 => true];
+
+$conflict = DeployPlan::fromInput([
+    'name' => 'App Conflitante',
+    'preset' => Preset::NODE_API,
+    'public_port' => '8099',
+]);
+
+$blocked = $fails(static fn () => $service->apply($conflict));
+
+$assert('a publicação é bloqueada com a porta ocupada', $blocked);
+$assert('a aplicação bloqueada não foi registrada', $database->fetchOne(
+    'SELECT id FROM apps WHERE slug = ?',
+    ['app-conflitante']
+) === null);
+$assert('a aplicação bloqueada não deixou arquivos', !is_dir($fixture . '/data/apps/app-conflitante'));
+
+$wrapper->ports = [];
+
 echo "\nTela e API do wizard\n";
 
 $previousEnv = [
