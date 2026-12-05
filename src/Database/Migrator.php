@@ -10,6 +10,11 @@ namespace Panel\Database;
  * A versão aplicada é registrada em PRAGMA user_version. Cada migração é
  * executada uma única vez, dentro de uma transação, e o número da migração é
  * sempre maior que a versão anterior.
+ *
+ * Os comandos usam `IF NOT EXISTS` de propósito: no modo Worker do
+ * FrankenPHP cada thread constrói a aplicação no seu próprio processo, e as
+ * threads sobem ao mesmo tempo. Sem isso, a thread que chegasse depois
+ * encontraria a tabela já criada e a migração inteira falharia.
  */
 final class Migrator
 {
@@ -19,7 +24,7 @@ final class Migrator
     private const MIGRATIONS = [
         1 => [
             <<<'SQL'
-            CREATE TABLE users (
+            CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 email TEXT NOT NULL UNIQUE,
                 name TEXT NOT NULL,
@@ -31,7 +36,7 @@ final class Migrator
             )
             SQL,
             <<<'SQL'
-            CREATE TABLE sessions (
+            CREATE TABLE IF NOT EXISTS sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 token_hash TEXT NOT NULL UNIQUE,
@@ -44,11 +49,11 @@ final class Migrator
                 expires_at TEXT NOT NULL
             )
             SQL,
-            'CREATE UNIQUE INDEX idx_sessions_token_hash ON sessions (token_hash)',
-            'CREATE INDEX idx_sessions_user ON sessions (user_id)',
-            'CREATE INDEX idx_sessions_expires ON sessions (expires_at)',
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions (token_hash)',
+            'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)',
+            'CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at)',
             <<<'SQL'
-            CREATE TABLE audit_logs (
+            CREATE TABLE IF NOT EXISTS audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                 action TEXT NOT NULL,
@@ -58,10 +63,10 @@ final class Migrator
                 created_at TEXT NOT NULL
             )
             SQL,
-            'CREATE INDEX idx_audit_created ON audit_logs (created_at)',
-            'CREATE INDEX idx_audit_user ON audit_logs (user_id)',
+            'CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at)',
+            'CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs (user_id)',
             <<<'SQL'
-            CREATE TABLE apps (
+            CREATE TABLE IF NOT EXISTS apps (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 slug TEXT NOT NULL UNIQUE,
@@ -75,7 +80,7 @@ final class Migrator
             )
             SQL,
             <<<'SQL'
-            CREATE TABLE databases (
+            CREATE TABLE IF NOT EXISTS databases (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
                 type TEXT NOT NULL,
@@ -92,7 +97,7 @@ final class Migrator
             )
             SQL,
             <<<'SQL'
-            CREATE TABLE firewall_rules (
+            CREATE TABLE IF NOT EXISTS firewall_rules (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 action TEXT NOT NULL CHECK (action IN ('allow', 'deny')),
                 port INTEGER NOT NULL,
@@ -103,7 +108,7 @@ final class Migrator
             )
             SQL,
             <<<'SQL'
-            CREATE TABLE metric_samples (
+            CREATE TABLE IF NOT EXISTS metric_samples (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 cpu_percent REAL NOT NULL DEFAULT 0,
                 ram_used_mb REAL NOT NULL DEFAULT 0,
@@ -118,9 +123,9 @@ final class Migrator
                 created_at TEXT NOT NULL
             )
             SQL,
-            'CREATE INDEX idx_metric_samples_created ON metric_samples (created_at)',
+            'CREATE INDEX IF NOT EXISTS idx_metric_samples_created ON metric_samples (created_at)',
             <<<'SQL'
-            CREATE TABLE panel_domains (
+            CREATE TABLE IF NOT EXISTS panel_domains (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 domain TEXT NOT NULL UNIQUE,
                 purpose TEXT NOT NULL DEFAULT 'panel',
@@ -131,7 +136,7 @@ final class Migrator
             )
             SQL,
             <<<'SQL'
-            CREATE TABLE settings (
+            CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT,
                 updated_at TEXT NOT NULL
@@ -143,7 +148,7 @@ final class Migrator
             // ele vive cifrado no EnvStore, e o deploy o injeta no ambiente
             // do processo do Docker Compose. A tabela guarda só a ligação.
             <<<'SQL'
-            CREATE TABLE app_variables (
+            CREATE TABLE IF NOT EXISTS app_variables (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
@@ -151,7 +156,7 @@ final class Migrator
                 UNIQUE (app_id, name)
             )
             SQL,
-            'CREATE INDEX idx_app_variables_app ON app_variables (app_id)',
+            'CREATE INDEX IF NOT EXISTS idx_app_variables_app ON app_variables (app_id)',
         ],
     ];
 

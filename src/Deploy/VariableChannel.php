@@ -30,6 +30,9 @@ final class VariableChannel
     /**
      * Codifica as variáveis no formato do canal.
      *
+     * Cada registro termina com quebra de linha: é o que torna a leitura
+     * por linha no wrapper completa, inclusive a última variável.
+     *
      * @param array<string, string> $variables
      */
     public static function encode(array $variables): string
@@ -50,7 +53,11 @@ final class VariableChannel
             $lines[] = $name . "\t" . base64_encode($value);
         }
 
-        return implode("\n", $lines);
+        if ($lines === []) {
+            return '';
+        }
+
+        return implode("\n", $lines) . "\n";
     }
 
     /**

@@ -17,18 +17,30 @@ RestartSec=5
 KillSignal=SIGTERM
 TimeoutStopSec=30
 
-# O painel chama o wrapper privilegiado via sudo; NoNewPrivileges fica
-# desligado de propósito para que o wrapper funcione.
+# O painel chama o wrapper privilegiado via sudo, e o sudo não consegue
+# elevar o processo com o bit NoNewPrivileges ligado.
+#
+# No systemd 252 várias proteções abaixo ligam esse bit por conta própria:
+# RestrictSUIDSGID, ProtectKernelTunables, ProtectKernelModules,
+# RestrictRealtime, LockPersonality e SystemCallArchitectures. Como o painel
+# precisa de exatamente uma operação privilegiada — o wrapper, que só aceita
+# subcomandos de uma allowlist — elas ficam desligadas de propósito.
+#
+# A proteção que importa para este serviço é a allowlist do sudoers: o
+# usuário do painel só consegue elevar para /usr/local/bin/panel-wrapper, e o
+# wrapper valida cada argumento antes de montá-lo em um comando.
+#
+# Um serviço separado, com socket unix, traria de volta as proteções sem
+# depender do sudo. Fica como próximo passo.
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ProtectKernelTunables=true
-ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictSUIDSGID=true
-RestrictRealtime=true
-LockPersonality=true
-SystemCallArchitectures=native
+RestrictSUIDSGID=false
+RestrictRealtime=false
+LockPersonality=false
+ProtectKernelTunables=false
+ProtectKernelModules=false
 ReadWritePaths=/opt/tinypanel/data /etc/tinypanel /var/lib/tinypanel
 ReadOnlyPaths=/opt/tinypanel
 

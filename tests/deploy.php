@@ -218,6 +218,12 @@ $encoded = VariableChannel::encode(['API_TOKEN' => 'tok_segredo_123']);
 $assert('o canal usa nome e valor separados por tabulação', str_contains($encoded, "API_TOKEN\t"));
 $assert('o canal não traz o valor em claro', !str_contains($encoded, 'tok_segredo_123'));
 $assert('o canal traz o valor em base64', str_contains($encoded, base64_encode('tok_segredo_123')));
+$assert('o canal termina cada registro com quebra de linha', str_ends_with($encoded, "\n"));
+
+$twoRecords = VariableChannel::encode(['A' => '1', 'B' => '2']);
+
+$assert('o canal traz um registro por linha', substr_count($twoRecords, "\n") === 2);
+$assert('o canal vazio nao devolve nada', VariableChannel::encode([]) === '');
 
 $decoded = VariableChannel::decode($encoded);
 

@@ -130,7 +130,9 @@ run_deploy() {
 
     local line name encoded value
 
-    while IFS= read -r line; do
+    # O `|| [ -n "$line" ]` cobre um payload que venha sem quebra de linha
+    # no fim: o read devolve o conteúdo, mas sinaliza fim de entrada.
+    while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || continue
 
         name="${line%%$'\t'*}"
