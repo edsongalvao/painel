@@ -618,8 +618,11 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 - [x] Gerar site block do domínio no arquivo Caddy gerenciado
 - [x] Emitir certificado via ACME (HTTP-01/TLS-ALPN-01) pelo proxy gerenciado
 - [x] Exibir status do certificado (pendente, emitido, erro) e data de validade
+- [x] Criar tabela `proxy_sites` (os domínios publicados pelo proxy gerenciado)
+- [x] Criar tabela `proxy_renewals` (o estado de cada renovação, reconciliado a partir do host)
 - [x] Permitir renovação manual do certificado
 - [x] Alertar sobre certificado próximo do vencimento
+- [x] Registrar o estado da renovação no host e reconciliá-lo no banco (`proxy_renewals`), com auditoria da conclusão uma única vez
 - [x] Persistir domínio, finalidade, status e validade em `panel_domains`
 - [ ] Persistir perfil de exposição e porta em `settings`
 - [x] Auditar criação, remoção, renovação e falhas de emissão

@@ -124,7 +124,19 @@ Card à direita com pares rótulo/valor alinhados: rótulo em `text.muted` à es
 ### 4.7. Avisos
 
 - **Informativo:** faixa com fundo neutro, borda cinza, ícone `ℹ`, texto `13px`.
+- **Aviso:** faixa âmbar, borda âmbar 40 %, ícone de alerta.
+- **Erro:** faixa vermelha, borda vermelha 40 %, ícone de alerta.
+- **Aviso da página:** faixa no topo do conteúdo, fora de qualquer card, para o resultado de uma operação que roda em segundo plano (renovação de certificado, remoção de domínio). A faixa fica oculta enquanto não há mensagem, e é reescrita — não empilhada — a cada resultado. É o único lugar onde o erro de uma operação disparada na tabela aparece: o aviso do painel correspondente fica escondido atrás do painel fechado.
 - **Zona de perigo:** card com borda vermelha 40 %, título em vermelho, ação destrutiva em `outline` vermelho.
+
+### 4.8. Rótulo de validade do certificado
+
+O prazo do certificado aparece em duas formas, na mesma linha:
+
+- **No cartão do domínio do painel:** `emitido por <emissor> · válida até <AAAA-MM-DD HH:MM:SS> · vence em N dias`.
+- **Na tabela de domínios:** a data de validade em `mono`, com o estado do site ao lado (`Publicado` em pill verde, `Aguardando certificado` em pill neutro).
+
+A contagem é em dias, exceto quando falta menos de um dia: nesse caso o texto passa para horas (`vence em 11 horas`), porque dizer "vence hoje" de um certificado que vive meio dia seria enganoso. Um certificado já vencido aparece como `venceu há N dias`.
 
 ---
 
@@ -141,12 +153,15 @@ Card à direita com pares rótulo/valor alinhados: rótulo em `text.muted` à es
 | **Wizard de deploy** | Card com título e a nota de que nenhum `.env` é criado → trilha de quatro etapas (Aplicação, Exposição, Variáveis, Revisão) → uma etapa por vez: formulário de dois campos por linha, grade de presets, lista de variáveis com máscara → revisão com o resumo do plano e o `compose.yaml` em bloco mono → rodapé com `Voltar` / `Continuar` / `Publicar` |
 | **Configurações** | Cards empilhados (título + subtítulo), dentro deles sub-cards de formulário; barra de ações fixa no rodapé (`Recarregar` / `Salvar alterações`) |
 | **Minha conta** | Cards: Perfil (avatar 96 px + trocar avatar), Informações da conta (linhas ícone + valor + `Editar`), Contas conectadas, Aparência (temas e idiomas em chips), Sessões ativas (dispositivo, IP parcial, última atividade, id curto, `Sair`/`Encerrar`), Zona de perigo |
-| **Domínios** | Card `Domínio do painel` (perfil, URL de acesso com botão de copiar, IP público com a origem da detecção, porta e estado do certificado; aviso permanente de tráfego em texto claro no perfil por IP; ação `Remover domínio do painel` com a nota de que o acesso por IP continua) → card `Proxy gerenciado` (estado do proxy, portas 80 e 443, proxies externos no host) → faixa de aviso dos certificados perto do vencer (âmbar dentro de 30 dias, vermelho dentro de 7 dias ou já vencidos, com o número de dias que faltam) → tabela dos domínios publicados (domínio, destino, estado, validade do certificado, renovar, remover; a coluna de renovação mostra `Renovando…` enquanto a renovação corre e a pill `Falhou` quando ela não deu certo) → botão primário `Publicar domínio` → trilha de quatro etapas (Domínio, Destino, TLS, Revisão) → aviso de DNS e de conflito de porta → revisão com o plano e o estado do DNS → rodapé com `Voltar` / `Continuar` / `Publicar domínio` → bloco de confirmação de senha (a publicação, a remoção e a renovação exigem reautenticação) |
+| **Domínios** | Card `Domínio do painel` (perfil, URL de acesso com botão de copiar, IP público com a origem da detecção, porta e estado do certificado; aviso permanente de tráfego em texto claro no perfil por IP; ação `Remover domínio do painel` com a nota de que o acesso por IP continua) → card `Proxy gerenciado` (estado do proxy, portas 80 e 443, proxies externos no host) → faixa de aviso dos certificados perto do vencer (âmbar dentro de 30 dias, vermelho dentro de 7 dias ou já vencidos, com o número de dias que faltam; o certificado interno do proxy fica fora do alarme, porque a CA local o reemite a cada reinício) → tabela dos domínios publicados (domínio, destino, estado, validade do certificado, renovar, remover; o botão `Renovar` só existe nos domínios com TLS, e a coluna mostra `Renovando…` enquanto a renovação corre e a pill `Falhou` quando ela não deu certo) → botão primário `Publicar domínio` → trilha de quatro etapas (Domínio, Destino, TLS, Revisão) → aviso de DNS e de conflito de porta → revisão com o plano e o estado do DNS → rodapé com `Voltar` / `Continuar` / `Publicar domínio` → bloco de confirmação de senha (a publicação, a remoção e a renovação exigem reautenticação) |
 
-O aviso da renovação aparece no topo da página, fora de qualquer painel: a
-renovação roda em segundo plano, no host, e o resultado chega depois — o
-navegador acompanha por polling e a página é recarregada quando o
-certificado novo entra no lugar do antigo.
+O `Renovar` pede confirmação antes de agir: *“Renovar o certificado de
+<domínio>? O proxy gerenciado é reiniciado durante a operação.”* A renovação
+não acontece dentro da requisição — ela roda em segundo plano, no host, e o
+resultado chega depois. O navegador acompanha por polling, tolera a queda de
+rede do reinício do proxy e recarrega a página quando o certificado novo
+entra no lugar do antigo. O resultado (renovado ou falhado, com o motivo) sai
+na faixa de aviso da página.
 
 ---
 
@@ -182,6 +197,7 @@ O badge de plano some e vira um badge de **versão do painel** e de **perfil do 
 - **Sem multi-tenant:** não há seletor de conta nem menu de troca de time no topbar; o breadcrumb começa em `Painel ›`.
 - **Sem troca de cluster:** o card de contexto da sidebar é fixo e informational.
 - **Domínios:** a seção precisa de um terceiro bloco, **Domínio do painel**, acima dos subdomínios das aplicações, com IP público detectado, URL de acesso, estado do certificado e ação de remoção — é a interface da RF-16.
+- **Ciclo de vida do certificado:** o bloco de domínios mostra o prazo de validade, avisa quando o certificado está perto de vencer e oferece a renovação manual. A emissão é do proxy gerenciado, e o painel só administra os domínios que ele mesmo publicou.
 - **Console:** mantido em `/console/ws`, sem subdomínio próprio na primeira versão (decisão pendente 2 do PRD).
 - **Sem CDN:** Tailwind, DaisyUI, Alpine.js e HTMX são compilados e servidos localmente; o `cdn.tailwindcss.com` do protótipo `docs/template.html` é referência visual, não implementação.
 
@@ -200,6 +216,7 @@ O badge de plano some e vira um badge de **versão do painel** e de **perfil do 
 - [ ] Chips de seleção com contador, pills de status e badge de contagem
 - [x] Painel de detalhe com pares rótulo/valor e valores copiáveis
 - [x] Faixa informativa e card de zona de perigo
+- [x] Faixa de aviso âmbar, faixa de erro e aviso no nível da página para operações em segundo plano
 - [x] Cabeçalho de recurso com avatar, status, ações e metadados
 - [ ] Tela de logs com filtros por nível e linhas coloridas por nível
 - [x] Grade de gráficos com linha de limite e badge de percentual

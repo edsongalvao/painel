@@ -301,6 +301,7 @@ O fluxo `static_php` continua pendente.
 - Escrita restrita ao arquivo Caddy gerenciado pelo painel, com preservação de Caddy/Nginx de host
 - Detecção de conflito nas portas 80/443 antes de habilitar o perfil de domínio
 - Persistência em `panel_domains` e `settings`; auditoria de criação, remoção, renovação e falhas
+- Tabelas `proxy_sites` (o que o painel publicou) e `proxy_renewals` (o estado de cada renovação, reconciliado a partir do host)
 - Remoção de domínio que devolve o painel ao perfil IP sem interromper o acesso
 - Reautenticação por senha para alterar exposição ou domínio
 - Alerta de certificado próximo do vencimento e renovação manual, com o certificado anterior preservado quando a emissão falha
@@ -312,6 +313,9 @@ O fluxo `static_php` continua pendente.
 - Remover o domínio não derruba o acesso por IP
 - Conflito de porta 80/443 é reportado e bloqueia a emissão sem interromper serviços existentes
 - Nenhum arquivo de Caddy/Nginx de host é alterado
+- Um certificado próximo do vencimento aparece como aviso na tela, e o certificado interno do proxy fica fora do alarme
+- A renovação manual emite um certificado novo sem derrubar o acesso ao painel, e o resultado é auditado uma única vez
+- Quando a emissão falha, o certificado anterior continua em vigor e o motivo fica visível
 
 ---
 
