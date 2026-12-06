@@ -294,8 +294,11 @@ $assert('aplicações com estado vazio', str_contains($apps, 'Nenhuma aplicaçã
 
 $domains = $admin->get('/domains')->body();
 $assert('domínios com bloco do domínio do painel', str_contains($domains, 'Domínio do painel'));
-$assert('domínios com estado vazio de subdomínios', str_contains($domains, 'Nenhum subdomínio reservado'));
-$assert('domínios com estado vazio de domínios personalizados', str_contains($domains, 'Nenhum domínio personalizado'));
+// A lista de domínios publicados é a do proxy gerenciado: os cartões antigos
+// de subdomínio e de domínios personalizados foram absorvidos por ela.
+$assert('domínios com o painel do proxy gerenciado', str_contains($domains, 'Proxy gerenciado'));
+$assert('domínios com estado vazio da lista de publicados', str_contains($domains, 'Nenhum domínio publicado'));
+$assert('domínios com o perfil do painel', str_contains($domains, 'data-panel-domain'));
 
 $users = $admin->get('/usuarios')->body();
 $assert('usuários com tabela', str_contains($users, '<table class="tp-table">'));

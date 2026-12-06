@@ -820,7 +820,7 @@
 		var pending = null;
 
 		function reauthBox() {
-			return panel.querySelector('[data-proxy-reauth]');
+			return document.querySelector('[data-proxy-reauth]');
 		}
 
 		function showReauth(visible) {
@@ -833,16 +833,18 @@
 			box.hidden = !visible;
 
 			if (visible) {
-				var input = panel.querySelector('[data-proxy-reauth-password]');
+				var input = document.querySelector('[data-proxy-reauth-password]');
 
 				if (input) {
 					input.focus();
 				}
+
+				box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			}
 		}
 
 		function showReauthError(message) {
-			var box = panel.querySelector('[data-proxy-reauth-error]');
+			var box = document.querySelector('[data-proxy-reauth-error]');
 
 			if (!box) {
 				return;
@@ -1155,17 +1157,36 @@
 			targetInputs[targetIndex].addEventListener('change', syncTarget);
 		}
 
-		var openButton = panel.querySelector('[data-proxy-open]');
+		// Os botões que abrem o wizard podem estar em mais de um lugar da
+		// tela: no painel do proxy e no cartão do domínio do painel. Cada um
+		// pode pedir um destino inicial.
+		var openButtons = document.querySelectorAll('[data-proxy-open]');
 
-		if (openButton) {
-			openButton.addEventListener('click', function () {
+		for (var openIndex = 0; openIndex < openButtons.length; openIndex++) {
+			openButtons[openIndex].addEventListener('click', function (event) {
+				var wanted = event.currentTarget.getAttribute('data-proxy-target') || '';
+
+				if (wanted !== '') {
+					var radios = wizard.querySelectorAll('[data-proxy-target]');
+
+					for (var radioIndex = 0; radioIndex < radios.length; radioIndex++) {
+						if (radios[radioIndex].value === wanted) {
+							radios[radioIndex].checked = true;
+						}
+					}
+
+					syncTarget();
+				}
+
 				wizard.hidden = false;
 				show(1);
 				wizard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			});
 		}
 
-		panel.addEventListener('click', function (event) {
+		// A remoção pode partir do cartão do domínio do painel, que fica fora
+		// do painel do proxy: o escopo do clique é a própria página.
+		document.addEventListener('click', function (event) {
 			var removeButton = event.target.closest('[data-proxy-remove]');
 
 			if (!removeButton) {
@@ -1226,9 +1247,9 @@
 			});
 		}
 
-		var reauthConfirm = panel.querySelector('[data-proxy-reauth-confirm]');
-		var reauthCancel = panel.querySelector('[data-proxy-reauth-cancel]');
-		var reauthInput = panel.querySelector('[data-proxy-reauth-password]');
+		var reauthConfirm = document.querySelector('[data-proxy-reauth-confirm]');
+		var reauthCancel = document.querySelector('[data-proxy-reauth-cancel]');
+		var reauthInput = document.querySelector('[data-proxy-reauth-password]');
 
 		if (reauthConfirm) {
 			reauthConfirm.addEventListener('click', function () {

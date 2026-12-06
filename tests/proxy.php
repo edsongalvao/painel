@@ -686,6 +686,21 @@ $assert('a tela tem a trilha', str_contains($screen->body(), 'data-proxy-rail'))
 $assert('a tela mostra o estado do proxy', str_contains($screen->body(), 'Proxy gerenciado'));
 $assert('a tela mostra as portas', str_contains($screen->body(), 'Porta 80'));
 
+// Cartão do perfil do painel, no perfil por IP.
+$assert('a tela tem o cartão do domínio do painel', str_contains($screen->body(), 'data-panel-domain'));
+$assert('o cartão avisa sobre o tráfego em texto claro', str_contains($screen->body(), 'trafega em texto claro'));
+$assert('o cartão mostra a URL de acesso por IP', str_contains($screen->body(), 'http://203.0.113.10:8080'));
+$assert('o cartão mostra o IP público', str_contains($screen->body(), '203.0.113.10'));
+$assert('o cartão mostra a origem do IP público', str_contains($screen->body(), 'consulta externa'));
+$assert('o cartão oferece adicionar domínio', str_contains($screen->body(), 'data-proxy-target="panel"'));
+$assert('o cartão não oferece remover sem domínio', !str_contains($screen->body(), 'Remover domínio do painel'));
+
+$exposure = $client->get('/exposicao');
+
+$assert('a tela de exposição responde 200', $exposure->status() === 200, 'status ' . $exposure->status());
+$assert('a tela de exposição mostra a URL de acesso', str_contains($exposure->body(), 'http://203.0.113.10:8080'));
+$assert('a tela de exposição avisa sobre o texto claro', str_contains($exposure->body(), 'trafega em texto claro'));
+
 $csrf = '';
 
 if (preg_match('/<meta name="csrf-token" content="([^"]*)"/', $screen->body(), $matches) === 1) {
@@ -777,6 +792,21 @@ $audit = $apiDatabase->fetchOne(
 
 $assert('a publicação foi auditada', $audit !== null);
 $assert('a auditoria guarda o domínio', ($audit['target'] ?? '') === 'app.exemplo.com');
+
+// Com o domínio do painel publicado, o cartão muda para o perfil por
+// domínio: URL em HTTPS, certificado e ação de remoção.
+$screenWithDomain = $client->get('/domains');
+
+$assert('o cartão mostra o domínio do painel', str_contains($screenWithDomain->body(), 'app.exemplo.com'));
+$assert('o cartão mostra a URL em HTTPS', str_contains($screenWithDomain->body(), 'https://app.exemplo.com'));
+$assert('o cartão avisa que o certificado está em emissão', str_contains($screenWithDomain->body(), 'certificado ainda está sendo emitido'));
+$assert('o cartão oferece remover o domínio', str_contains($screenWithDomain->body(), 'Remover domínio do painel'));
+$assert('o cartão não repete o aviso de texto claro', !str_contains($screenWithDomain->body(), 'trafega em texto claro'));
+
+$exposureWithDomain = $client->get('/exposicao');
+
+$assert('a exposição mostra o perfil por domínio', str_contains($exposureWithDomain->body(), 'Domínio (TLS)'));
+$assert('a exposição mostra a URL em HTTPS', str_contains($exposureWithDomain->body(), 'https://app.exemplo.com'));
 
 $status = $client->get('/api/proxy/status');
 

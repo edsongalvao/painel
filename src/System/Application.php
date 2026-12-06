@@ -779,74 +779,46 @@ final class Application
     {
         $proxy = $this->proxyService();
         $status = $proxy->status();
+        $publicIp = $proxy->publicIp();
 
-        $domains = $this->database->fetchAll('SELECT * FROM panel_domains ORDER BY id');
-        $panelDomains = [];
-        $customDomains = [];
+        // O domínio do painel é o site publicado com destino "painel": é ele
+        // que dá o perfil por domínio. Sem ele, o painel vive no perfil por
+        // IP, em texto claro.
+        $panelSite = null;
 
-        foreach ($domains as $domain) {
-            if ((string) $domain['purpose'] === 'panel') {
-                $panelDomains[] = $domain;
+        foreach ($status['sites'] ?? [] as $site) {
+            if ((string) ($site['target'] ?? '') === ProxySite::TARGET_PANEL) {
+                $panelSite = $site;
 
-                continue;
+                break;
             }
-
-            $customDomains[] = $domain;
         }
 
-        $panelBlock = $panelDomains === []
-            ? Pages::alert('O painel está no perfil por IP, sem TLS. Adicione um domínio para publicar em HTTPS.')
-            : Pages::detailPanel([
-                ['label' => 'Domínio', 'value' => (string) $panelDomains[0]['domain'], 'copyable' => true],
-                ['label' => 'Status', 'value' => (string) $panelDomains[0]['status']],
-                ['label' => 'Certificado', 'value' => (string) ($panelDomains[0]['cert_expires_at'] ?? '—')],
-            ]);
+        $panelDomain = $panelSite === null ? null : (string) $panelSite['domain'];
+        $panelCertificate = $panelSite === null ? null : ($panelSite['certificate'] ?? null);
 
-        $customRows = [];
-
-        foreach ($customDomains as $domain) {
-            $customRows[] = [
-                '<span class="tp-code">' . View::escape((string) $domain['domain']) . '</span>',
-                '<span class="tp-pill tp-pill-muted">' . View::escape((string) $domain['status']) . '</span>',
-                '<span class="tp-code text-[11px]">' . View::escape((string) $domain['created_at']) . '</span>',
-            ];
+        if ($panelDomain !== null) {
+            $accessUrl = (string) ($panelSite['url'] ?? ('https://' . $panelDomain));
+        } elseif ($publicIp->known()) {
+            $accessUrl = 'http://' . $publicIp->ip . ':' . $this->config->port;
+        } else {
+            $accessUrl = 'http://<ip-da-vps>:' . $this->config->port;
         }
+
+        $panelCard = Pages::panelDomainCard([
+            'profile' => $panelDomain === null ? 'ip' : 'dominio',
+            'access_url' => $accessUrl,
+            'public_ip' => $publicIp->ip,
+            'public_ip_source' => $publicIp->source,
+            'port' => $this->config->port,
+            'domain' => $panelDomain,
+            'certificate' => is_array($panelCertificate) ? $panelCertificate : null,
+        ]);
 
         $content = Pages::pageHeader('Domínios', 'Endereços publicados pelo painel e pelas aplicações.')
+            . $panelCard
             . Pages::proxyPanel($status, $status['sites'] ?? [], $proxy->applications())
-            . '<section class="tp-card mt-4">'
-            . '<header class="tp-card-header"><div><h2 class="tp-card-title">Domínio do painel</h2>'
-            . '<p class="tp-card-subtitle">Endereço pelo qual este painel é acessado.</p></div>'
-            . '<button type="button" class="btn btn-sm bg-base-content text-base-100">Adicionar domínio</button></header>'
-            . '<div class="tp-card-body">' . $panelBlock . '</div></section>'
-
-            . '<section class="tp-card mt-4">'
-            . '<header class="tp-card-header"><div><h2 class="tp-card-title">Subdomínios</h2>'
-            . '<p class="tp-card-subtitle">Subdomínios reservados para as aplicações hospedadas.</p></div></header>'
-            . '<div class="tp-card-body">'
-            . Pages::emptyState(
-                'globe',
-                'Nenhum subdomínio reservado',
-                'Reservamos um subdomínio para cada aplicação publicada, de forma isolada das demais.'
-            )
-            . '</div></section>'
-
-            . '<section class="tp-card mt-4">'
-            . '<header class="tp-card-header"><div><h2 class="tp-card-title">Domínios personalizados</h2>'
-            . '<p class="tp-card-subtitle">Use seu próprio domínio apontando para a VPS.</p></div>'
-            . '<button type="button" class="btn btn-sm bg-base-content text-base-100">Adicionar domínio</button></header>'
-            . '<div class="tp-card-body">'
-            . Pages::toolbar('Buscar domínio…')
-            . '<div class="mt-4">'
-            . ($customRows === []
-                ? Pages::emptyState(
-                    'globe',
-                    'Nenhum domínio personalizado',
-                    'Adicione um domínio próprio para servir seus sites em uma URL exclusiva.',
-                    []
-                )
-                : Pages::table(['Domínio', 'Status', 'Criado em'], $customRows))
-            . '</div></div></section>';
+            . Pages::proxyReauthBlock();
 
         return $this->render('domains', 'Domínios', $content);
     }
@@ -929,18 +901,62 @@ final class Application
 
     private function renderExposure(): Response
     {
+        $proxy = $this->proxyService();
+        $status = $proxy->status();
+        $publicIp = $proxy->publicIp();
+
+        $panelDomain = null;
+
+        foreach ($status['sites'] ?? [] as $site) {
+            if ((string) ($site['target'] ?? '') === ProxySite::TARGET_PANEL) {
+                $panelDomain = (string) $site['domain'];
+
+                break;
+            }
+        }
+
+        if ($panelDomain !== null) {
+            $accessUrl = 'https://' . $panelDomain;
+            $profile = 'Domínio (TLS)';
+        } elseif ($publicIp->known()) {
+            $accessUrl = 'http://' . $publicIp->ip . ':' . $this->config->port;
+            $profile = 'IP (sem TLS)';
+        } else {
+            $accessUrl = 'http://<ip-da-vps>:' . $this->config->port;
+            $profile = 'IP (sem TLS)';
+        }
+
         $details = [
-            ['label' => 'Perfil', 'value' => 'IP (sem TLS)'],
+            ['label' => 'Perfil', 'value' => $profile],
+            ['label' => 'URL de acesso', 'value' => $accessUrl, 'copyable' => true],
             ['label' => 'Porta', 'value' => (string) $this->config->port],
             ['label' => 'Diretório do painel', 'value' => $this->config->panelDir, 'copyable' => true],
             ['label' => 'Configuração', 'value' => $this->config->configDir, 'copyable' => true],
         ];
 
-        $content = Pages::pageHeader('Exposição', 'Como o painel é publicado na rede.')
-            . '<div class="mt-6">' . Pages::alert(
+        $warning = '';
+
+        if ($panelDomain === null) {
+            $warning = '<div class="mt-6">' . Pages::alert(
                 'O acesso por IP trafega em texto claro. Restrinja a origem ao seu IP ou cadastre um domínio para ativar o TLS.',
                 'danger'
-            ) . '</div>'
+            ) . '</div>';
+        }
+
+        $domainBlock = $panelDomain === null
+            ? Pages::emptyState(
+                'globe',
+                'Nenhum domínio configurado',
+                'Aponte um registro A do domínio para o IP da VPS e cadastre-o para receber um certificado TLS válido.'
+            )
+            : Pages::detailPanel([
+                ['label' => 'Domínio', 'value' => $panelDomain, 'copyable' => true],
+                ['label' => 'URL de acesso', 'value' => $accessUrl, 'copyable' => true],
+                ['label' => 'Estado', 'value' => 'publicado'],
+            ]);
+
+        $content = Pages::pageHeader('Exposição', 'Como o painel é publicado na rede.')
+            . $warning
             . '<section class="tp-card mt-4"><header class="tp-card-header"><div>'
             . '<h2 class="tp-card-title">Perfil atual</h2>'
             . '<p class="tp-card-subtitle">Configuração em vigor no Caddy gerenciado.</p></div></header>'
@@ -948,14 +964,8 @@ final class Application
             . '<section class="tp-card mt-4"><header class="tp-card-header"><div>'
             . '<h2 class="tp-card-title">Domínio do painel</h2>'
             . '<p class="tp-card-subtitle">Publicação em HTTPS com verificação de DNS.</p></div>'
-            . '<button type="button" class="btn btn-sm bg-base-content text-base-100">Adicionar domínio</button></header>'
-            . '<div class="tp-card-body">'
-            . Pages::emptyState(
-                'globe',
-                'Nenhum domínio configurado',
-                'Aponte um registro A do domínio para o IP da VPS e cadastre-o aqui para receber um certificado TLS válido.'
-            )
-            . '</div></section>';
+            . '<a class="btn btn-sm bg-base-content text-base-100" href="/domains">Gerenciar domínio</a></header>'
+            . '<div class="tp-card-body">' . $domainBlock . '</div></section>';
 
         return $this->render('exposure', 'Exposição', $content);
     }

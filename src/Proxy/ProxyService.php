@@ -36,6 +36,12 @@ final class ProxyService
     /** Estado do site: publicado e com TLS em vigor. */
     public const STATUS_ISSUED = ProxySite::STATUS_ISSUED;
 
+    /** Validade do cache do IP público, em segundos. */
+    public const PUBLIC_IP_TTL = 300;
+
+    /** Chave do cache do IP público na tabela de configurações. */
+    private const PUBLIC_IP_SETTING = 'proxy.public_ip';
+
     public function __construct(
         private readonly Database $database,
         private readonly ManagedCaddyfile $caddyfile,
@@ -161,6 +167,63 @@ final class ProxyService
     }
 
     /**
+     * O IP público da VPS.
+     *
+     * A descoberta é consultada a cada página, e o resultado é guardado por
+     * alguns minutos: o IP público de uma VPS não muda a cada requisição, e a
+     * consulta externa tem latência que não faz sentido pagar em cada
+     * carregamento de tela.
+     */
+    public function publicIp(?string $observedIp = null): PublicIp
+    {
+        $cached = $this->database->fetchOne(
+            'SELECT value, updated_at FROM settings WHERE key = ?',
+            [self::PUBLIC_IP_SETTING]
+        );
+
+        if ($cached !== null) {
+            $updatedAt = strtotime((string) ($cached['updated_at'] ?? ''));
+
+            if ($updatedAt !== false && (time() - $updatedAt) <= self::PUBLIC_IP_TTL) {
+                $value = (string) ($cached['value'] ?? '');
+                $ip = filter_var($value, FILTER_VALIDATE_IP) !== false ? $value : null;
+
+                return new PublicIp($ip, $ip === null ? 'desconhecido' : 'cache');
+            }
+        }
+
+        $resolved = $this->ipResolver->resolve($observedIp);
+
+        if ($resolved->known()) {
+            $this->database->execute(
+                'INSERT INTO settings (key, value, updated_at) VALUES (:key, :value, :updated_at)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+                [
+                    'key' => self::PUBLIC_IP_SETTING,
+                    'value' => (string) $resolved->ip,
+                    'updated_at' => gmdate('Y-m-d H:i:s'),
+                ]
+            );
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * O site publicado com destino "painel", quando existe.
+     */
+    public function panelSite(): ?ProxySite
+    {
+        foreach ($this->sites() as $site) {
+            if ($site->target === ProxySite::TARGET_PANEL) {
+                return $site;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * O estado do DNS do domínio frente ao IP público da VPS.
      *
      * @return array{domain: string, addresses: list<string>, resolves: bool, public_ip: string|null, public_ip_source: string, points_to_public_ip: bool}
@@ -168,7 +231,7 @@ final class ProxyService
     public function dnsReport(string $domain): array
     {
         $addresses = $this->dns->resolve($domain);
-        $public = $this->ipResolver->resolve();
+        $public = $this->publicIp();
 
         return [
             'domain' => $domain,

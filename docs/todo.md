@@ -363,15 +363,28 @@ porta 80). O painel compara o registro `A`/`AAAA` do domínio com o IP público
 da VPS e avisa quando o nome ainda não aponta para cá — mas a emissão é do
 Caddy, que falha sozinho se o DNS não estiver propagado.
 
-A tela de **Domínios** traz o estado do proxy (proxy gerenciado, portas 80 e
-443, proxies externos no host), a lista dos sites publicados com o prazo do
-certificado, e o wizard de publicação em quatro etapas — domínio, destino
-(aplicação, painel ou endereço manual), TLS e revisão. O plano é recalculado
-no servidor a cada passo: o navegador nunca escreve no Caddyfile, e a
-publicação exige `exposure.manage`, CSRF e reautenticação como as demais
-mutações de exposição.
+A tela de **Domínios** começa pelo cartão do **perfil do painel**: ele diz
+por onde o painel é acessado agora (URL de acesso com botão de copiar), qual
+é o IP público e de onde ele foi detectado, a porta em escuta e o estado do
+certificado. No perfil por IP, o cartão traz o aviso permanente de que o
+tráfego é em texto claro — a exposição que o RNF-05 exige que fique visível
+enquanto ela existir. Depois que um domínio é publicado, o cartão troca para
+o perfil por domínio: URL em HTTPS, emissor e validade do certificado, e a
+ação de retirar o domínio (com a nota de que o acesso por IP continua
+funcionando). O botão `Adicionar domínio` abre o wizard já com o destino
+"Painel" marcado.
 
-Validado localmente: `tests/proxy.php` com **112 verificações e 0 falhas** (113 na
+Em seguida vem o estado do proxy (proxy gerenciado, portas 80 e 443, proxies
+externos no host), a lista dos sites publicados com o prazo do certificado, e
+o wizard de publicação em quatro etapas — domínio, destino (aplicação, painel
+ou endereço manual), TLS e revisão. O plano é recalculado no servidor a cada
+passo: o navegador nunca escreve no Caddyfile, e a publicação exige
+`exposure.manage`, CSRF e reautenticação como as demais mutações de exposição.
+Os cartões antigos de "Subdomínios" e "Domínios personalizados" foram
+absorvidos pela lista do proxy gerenciado, que mostra todos os domínios
+publicados com o destino de cada um.
+
+Validado localmente: `tests/proxy.php` com **131 verificações e 0 falhas** (132 na
 VPS, a diferença é a checagem de permissão de arquivo, que só existe no Linux) —
 a validação do domínio e do plano, a geração do arquivo e a preservação do
 que está fora da região administrada, a leitura do estado do host, o
@@ -521,13 +534,13 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 ## Fase 11 — Exposição por IP e domínio gerenciado
 
 - [ ] Publicar o painel por IP com porta configurável (padrão 8080)
-- [ ] Implementar o bloco "Domínio do painel" na seção `Domínios` (IP público, URL de acesso, estado do certificado)
+- [x] Implementar o bloco "Domínio do painel" na seção `Domínios` (IP público, URL de acesso, estado do certificado)
 - [ ] Implementar wizard de cadastro de domínio com verificação de propagação em tempo real
-- [ ] Exibir aviso permanente de tráfego em texto claro no perfil IP
+- [x] Exibir aviso permanente de tráfego em texto claro no perfil IP
 - [ ] Substituir o badge de plano por badge de versão do painel e perfil do usuário
 - [x] Detectar IP público por consulta externa, com fallback para o IP da requisição e interfaces locais
-- [ ] Exibir a URL de acesso atual e o IP público na interface
-- [ ] Exibir aviso permanente de tráfego em texto claro
+- [x] Exibir a URL de acesso atual e o IP público na interface
+- [x] Exibir aviso permanente de tráfego em texto claro
 - [ ] Oferecer ação rápida "restringir ao meu IP" via regra UFW de origem
 - [ ] Oferecer TLS por IP com certificado autoassinado e SAN de IP, como opt-in explícito
 - [x] Validar formato de domínio (FQDN) e rejeitar duplicados

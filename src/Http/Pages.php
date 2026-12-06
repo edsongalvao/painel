@@ -866,7 +866,6 @@ final class Pages
         $tls = self::proxyWizardStepTls();
         $review = self::proxyWizardStepReview();
         $footer = self::proxyWizardFooter();
-        $reauth = self::proxyReauthBlock();
 
         $icon = View::icon('globe', 'size-5');
 
@@ -894,8 +893,6 @@ final class Pages
                 </div>
             </div>
         </div>
-
-        {$reauth}
         HTML;
     }
 
@@ -1097,6 +1094,146 @@ final class Pages
     }
 
     /**
+     * O cartão do perfil do painel.
+     *
+     * Ele responde às três perguntas de quem administra a VPS: por onde o
+     * painel é acessado agora, se esse caminho é seguro e o que fazer para
+     * publicá-lo em HTTPS. O aviso de texto claro é permanente enquanto o
+     * painel estiver no perfil por IP — é a exposição que o RNF-05 exige que
+     * fique visível.
+     *
+     * @param array{
+     *     profile: string,
+     *     access_url: string,
+     *     public_ip: ?string,
+     *     public_ip_source: string,
+     *     port: int,
+     *     domain: ?string,
+     *     certificate: array<string, mixed>|null
+     * } $context
+     */
+    public static function panelDomainCard(array $context): string
+    {
+        $domain = $context['domain'] ?? null;
+        $certificate = $context['certificate'] ?? null;
+        $publicIp = $context['public_ip'] ?? null;
+
+        $details = [];
+
+        if ($domain !== null) {
+            $details[] = ['label' => 'Domínio', 'value' => $domain, 'copyable' => true];
+            $details[] = ['label' => 'URL de acesso', 'value' => $context['access_url'], 'copyable' => true];
+        } else {
+            $details[] = ['label' => 'Perfil', 'value' => 'IP (sem TLS)'];
+            $details[] = ['label' => 'URL de acesso', 'value' => $context['access_url'], 'copyable' => true];
+        }
+
+        if ($publicIp !== null && $publicIp !== '') {
+            $details[] = [
+                'label' => 'IP público',
+                'value' => $publicIp . ' (' . self::publicIpSourceLabel((string) $context['public_ip_source']) . ')',
+            ];
+        }
+
+        $details[] = ['label' => 'Porta do painel', 'value' => (string) $context['port']];
+
+        if ($domain !== null) {
+            $details[] = [
+                'label' => 'Certificado',
+                'value' => self::certificateLabel($certificate),
+            ];
+        }
+
+        $warning = '';
+
+        if ($domain === null) {
+            $warning = self::alert(
+                'O acesso por IP trafega em texto claro: qualquer um no caminho da rede lê a senha do painel. '
+                . 'Restrinja a origem ao seu IP ou cadastre um domínio para ativar o TLS.',
+                'danger'
+            );
+        } elseif ($certificate === null) {
+            $warning = self::alert(
+                'O certificado ainda está sendo emitido. O painel já responde pelo domínio, mas o navegador '
+                . 'vai avisar sobre o certificado até a emissão terminar.',
+                'warning'
+            );
+        }
+
+        $remove = '';
+
+        if ($domain !== null) {
+            $remove = '<div class="mt-4 flex flex-wrap items-center gap-3">'
+                . '<button type="button" class="btn btn-ghost btn-sm" data-proxy-remove="'
+                . View::escape($domain) . '">Remover domínio do painel</button>'
+                . '<span class="text-[12px] text-base-content/50">O acesso por IP continua funcionando.</span>'
+                . '</div>';
+        }
+
+        $action = '<button type="button" class="btn btn-sm bg-base-content text-base-100"'
+            . ' data-proxy-open data-proxy-target="panel">Adicionar domínio</button>';
+
+        $detailsHtml = self::detailPanel($details);
+
+        return <<<HTML
+        <section class="tp-card mt-6" data-panel-domain>
+            <header class="tp-card-header">
+                <div>
+                    <h2 class="tp-card-title">Domínio do painel</h2>
+                    <p class="tp-card-subtitle">Endereço pelo qual este painel é acessado.</p>
+                </div>
+                {$action}
+            </header>
+            <div class="tp-card-body">
+                <div class="mt-0">{$warning}</div>
+                <div class="mt-4">{$detailsHtml}</div>
+                {$remove}
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * O texto que explica de onde veio o IP público.
+     */
+    private static function publicIpSourceLabel(string $source): string
+    {
+        return match ($source) {
+            'externo', 'cache' => 'consulta externa',
+            'requisição' => 'observado na requisição',
+            'interface' => 'interfaces locais',
+            default => 'origem desconhecida',
+        };
+    }
+
+    /**
+     * O estado do certificado em uma linha.
+     *
+     * @param array<string, mixed>|null $certificate
+     */
+    private static function certificateLabel(?array $certificate): string
+    {
+        if ($certificate === null) {
+            return 'em emissão';
+        }
+
+        $issuer = (string) ($certificate['issuer'] ?? '');
+        $expiresAt = (string) ($certificate['expiresAt'] ?? '');
+
+        $label = 'emitido';
+
+        if ($issuer !== '' && $issuer !== 'desconhecido') {
+            $label .= ' por ' . $issuer;
+        }
+
+        if ($expiresAt !== '') {
+            $label .= ' · válida até ' . $expiresAt;
+        }
+
+        return $label;
+    }
+
+    /**
      * O pedido de confirmação de senha.
      *
      * A emissão de certificado exige reautenticação (RNF-08): o servidor
@@ -1104,7 +1241,7 @@ final class Pages
      * O bloco fica no painel, e não dentro do wizard, porque a remoção de um
      * domínio também passa por ele.
      */
-    private static function proxyReauthBlock(): string
+    public static function proxyReauthBlock(): string
     {
         return <<<'HTML'
         <div class="mt-4" data-proxy-reauth hidden>
