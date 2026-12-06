@@ -1,0 +1,49 @@
+[Unit]
+Description=TinyPanel — proxy gerenciado (Caddy)
+Documentation=https://github.com/edsongalvao/painel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=panel-user
+Group=panel-user
+
+# O proxy gerenciado não lê o ambiente do painel: cada um tem o seu
+# autosave e o seu armazenamento de certificados. Sem isto o proxy gravaria
+# o autosave no diretório do painel — o mesmo arquivo, com o mesmo lock e a
+# mesma chave de instância.
+#
+# O EnvironmentFile= do systemd tem precedência sobre Environment=, e por
+# isso o proxy não carrega /etc/tinypanel/env.
+Environment=XDG_CONFIG_HOME=/var/lib/tinypanel/proxy/config
+Environment=XDG_DATA_HOME=/var/lib/tinypanel/proxy
+
+ExecStart=/usr/bin/caddy run --config /etc/tinypanel/proxy/Caddyfile --adapter caddyfile
+ExecReload=/usr/bin/caddy reload --config /etc/tinypanel/proxy/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# O proxy gerenciado é uma instância própria, separada do runtime do painel.
+# Ele lê apenas o Caddyfile do painel (/etc/tinypanel/proxy/Caddyfile) e nunca
+# o Caddyfile de outro serviço do host: um Caddy ou Nginx já instalado é
+# preservado, e o painel apenas avisa que a porta 80 está ocupada.
+#
+# O usuário do painel não entra no grupo do Docker nem roda como root: a
+# única coisa que ele precisa de privilégio é abrir as portas 80 e 443, e essa
+# capacidade vem daqui, semampliar o que o processo pode fazer.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ReadWritePaths=/var/lib/tinypanel/proxy /etc/tinypanel/proxy
+
+[Install]
+WantedBy=multi-user.target

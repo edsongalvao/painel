@@ -757,6 +757,528 @@
 		show(1);
 	}
 
+	/**
+	 * Wizard de publicação de domínio.
+	 *
+	 * O navegador manda os campos do formulário e o servidor responde com o
+	 * plano, os avisos e o estado do DNS. A configuração do proxy nunca é
+	 * montada aqui: quem escreve o Caddyfile é o painel.
+	 */
+	function proxyWizard() {
+		var panel = document.querySelector('[data-proxy-panel]');
+
+		if (!panel) {
+			return;
+		}
+
+		var wizard = panel.querySelector('[data-proxy-wizard]');
+
+		if (!wizard) {
+			return;
+		}
+
+		var total = 4;
+		var step = 1;
+		var busy = false;
+
+		function token() {
+			var meta = document.querySelector('meta[name="csrf-token"]');
+
+			return meta ? (meta.getAttribute('content') || '') : '';
+		}
+
+		function post(url, body) {
+			var data = new FormData();
+
+			data.append('_token', token());
+
+			Object.keys(body || {}).forEach(function (key) {
+				data.append(key, body[key]);
+			});
+
+			return fetch(url, {
+				method: 'POST',
+				body: data,
+				credentials: 'same-origin',
+				headers: { 'X-Requested-With': 'XMLHttpRequest' }
+			}).then(function (response) {
+				return response.json().catch(function () {
+					return { status: 'error', message: 'Resposta inesperada do servidor.' };
+				}).then(function (payload) {
+					payload.httpStatus = response.status;
+
+					return payload;
+				});
+			});
+		}
+
+		// A reautenticação.
+		//
+		// O servidor recusa a publicação de um domínio até que a senha do
+		// administrador seja reconfirmada. Quando isso acontece, o painel
+		// pede a senha e repete a operação depois da confirmação.
+		var pending = null;
+
+		function reauthBox() {
+			return panel.querySelector('[data-proxy-reauth]');
+		}
+
+		function showReauth(visible) {
+			var box = reauthBox();
+
+			if (!box) {
+				return;
+			}
+
+			box.hidden = !visible;
+
+			if (visible) {
+				var input = panel.querySelector('[data-proxy-reauth-password]');
+
+				if (input) {
+					input.focus();
+				}
+			}
+		}
+
+		function showReauthError(message) {
+			var box = panel.querySelector('[data-proxy-reauth-error]');
+
+			if (!box) {
+				return;
+			}
+
+			box.textContent = message || '';
+			box.hidden = !message;
+			box.className = message ? 'mt-3 tp-alert tp-alert-danger' : 'mt-3';
+		}
+
+		function withReauth(url, body, onSuccess) {
+			return post(url, body).then(function (result) {
+				if (!result.reauth_required) {
+					if (result.status === 'ok') {
+						onSuccess(result);
+					} else {
+						showError(result.message || 'Não foi possível concluir a operação.');
+					}
+
+					return result;
+				}
+
+				pending = function () {
+					return withReauth(url, body, onSuccess);
+				};
+
+				showReauthError('');
+				showReauth(true);
+
+				return result;
+			});
+		}
+
+		function escapeHtml(value) {
+			return String(value === null || value === undefined ? '' : value)
+				.replace(/&/g, '&amp;')
+				.replace(/</g, '&lt;')
+				.replace(/>/g, '&gt;')
+				.replace(/"/g, '&quot;')
+				.replace(/'/g, '&#39;');
+		}
+
+		function field(name) {
+			var input = wizard.querySelector('[name="' + name + '"]');
+
+			return input ? (input.value || '') : '';
+		}
+
+		function checkedValue(name) {
+			var inputs = wizard.querySelectorAll('[name="' + name + '"]');
+
+			for (var index = 0; index < inputs.length; index++) {
+				if (inputs[index].checked) {
+					return inputs[index].value;
+				}
+			}
+
+			return '';
+		}
+
+		function payload() {
+			return {
+				domain: field('domain'),
+				target: checkedValue('target'),
+				app: field('app'),
+				upstream_host: field('upstream_host'),
+				upstream_port: field('upstream_port'),
+				ssl_mode: checkedValue('ssl_mode')
+			};
+		}
+
+		function showError(message) {
+			var box = wizard.querySelector('[data-proxy-error]');
+
+			if (!box) {
+				return;
+			}
+
+			box.textContent = message || '';
+			box.hidden = !message;
+			box.className = message
+				? 'mt-5 tp-alert tp-alert-danger'
+				: 'mt-5';
+		}
+
+		function renderWarnings(warnings) {
+			var box = wizard.querySelector('[data-proxy-warning]');
+
+			if (!box) {
+				return;
+			}
+
+			if (!warnings || warnings.length === 0) {
+				box.innerHTML = '';
+				box.hidden = true;
+
+				return;
+			}
+
+			var html = '';
+
+			for (var index = 0; index < warnings.length; index++) {
+				html += '<div class="tp-alert tp-alert-warning">' + escapeHtml(warnings[index]) + '</div>';
+			}
+
+			box.innerHTML = html;
+			box.hidden = false;
+		}
+
+		function renderDns(dns) {
+			var box = wizard.querySelector('[data-proxy-dns]');
+
+			if (!box || !dns) {
+				return;
+			}
+
+			var message;
+
+			if (!dns.resolves) {
+				message = 'O domínio ainda não resolve. O certificado será emitido depois da propagação do DNS.';
+			} else if (!dns.points_to_public_ip) {
+				message = 'O domínio resolve para ' + (dns.addresses || []).join(', ')
+					+ ', e não para o IP público desta VPS'
+					+ (dns.public_ip ? ' (' + dns.public_ip + ')' : '')
+					+ '.';
+			} else {
+				message = 'O domínio aponta para o IP público desta VPS'
+					+ (dns.public_ip ? ' (' + dns.public_ip + ')' : '')
+					+ '.';
+			}
+
+			box.innerHTML = '<div class="tp-alert">' + escapeHtml(message) + '</div>';
+		}
+
+		function renderPlan(plan, warnings) {
+			var summary = wizard.querySelector('[data-proxy-summary]');
+
+			if (!summary) {
+				return;
+			}
+
+			var sslLabels = {
+				auto: 'Automático (ACME)',
+				internal: 'Certificado interno',
+				none: 'Sem TLS'
+			};
+
+			var targetLabels = {
+				app: 'Aplicação',
+				panel: 'Painel',
+				manual: 'Endereço manual'
+			};
+
+			var rows = [
+				['Domínio', plan.domain],
+				['Destino', targetLabels[plan.target] || plan.target],
+				['Endereço', plan.upstream],
+				['TLS', sslLabels[plan.ssl_mode] || plan.ssl_mode],
+				['Endereço público', plan.url]
+			];
+
+			var html = '';
+
+			for (var index = 0; index < rows.length; index++) {
+				html += '<div class="tp-detail-row"><span class="tp-detail-label">'
+					+ escapeHtml(rows[index][0]) + '</span><span class="tp-code">'
+					+ escapeHtml(rows[index][1]) + '</span></div>';
+			}
+
+			summary.innerHTML = html;
+
+			renderWarnings(warnings);
+		}
+
+		function refreshPlan() {
+			return post('/api/proxy/plan', payload()).then(function (result) {
+				if (result.status !== 'ok') {
+					showError(result.message || 'Não foi possível montar o plano.');
+
+					return null;
+				}
+
+				showError('');
+				renderPlan(result.plan, result.warnings || []);
+				renderDns(result.dns);
+
+				return result.plan;
+			});
+		}
+
+		function show(target) {
+			step = target;
+
+			var panels = wizard.querySelectorAll('[data-proxy-step]');
+
+			for (var index = 0; index < panels.length; index++) {
+				panels[index].hidden = Number(panels[index].getAttribute('data-proxy-step')) !== step;
+			}
+
+			var rail = wizard.querySelectorAll('[data-proxy-rail]');
+
+			for (var item = 0; item < rail.length; item++) {
+				var id = Number(rail[item].getAttribute('data-proxy-rail'));
+
+				rail[item].classList.toggle('is-active', id === step);
+				rail[item].classList.toggle('is-done', id < step);
+			}
+
+			var progress = wizard.querySelector('[data-proxy-progress]');
+
+			if (progress) {
+				progress.textContent = 'Etapa ' + step + ' de ' + total;
+			}
+
+			var back = wizard.querySelector('[data-proxy-back]');
+			var next = wizard.querySelector('[data-proxy-next]');
+			var apply = wizard.querySelector('[data-proxy-apply]');
+
+			if (back) {
+				back.disabled = step === 1;
+			}
+
+			if (next) {
+				next.hidden = step === total;
+			}
+
+			if (apply) {
+				apply.hidden = step !== total;
+			}
+		}
+
+		function validate(stepNumber) {
+			if (stepNumber === 1) {
+				var domain = field('domain').trim();
+
+				if (domain === '') {
+					showError('Informe o domínio que o proxy vai publicar.');
+
+					return false;
+				}
+			}
+
+			if (stepNumber === 2) {
+				var target = checkedValue('target');
+
+				if (target === 'app' && field('app') === '') {
+					showError('Escolha a aplicação que o domínio vai publicar.');
+
+					return false;
+				}
+
+				if (target === 'manual') {
+					if (field('upstream_host').trim() === '') {
+						showError('Informe o endereço de destino.');
+
+						return false;
+					}
+
+					var port = field('upstream_port').trim();
+
+					if (!/^[0-9]{1,5}$/.test(port)) {
+						showError('A porta de destino deve ser um número.');
+
+						return false;
+					}
+
+					if (Number(port) < 1 || Number(port) > 65535) {
+						showError('A porta de destino está fora do intervalo permitido.');
+
+						return false;
+					}
+
+					if (port === '80' || port === '443') {
+						showError('As portas 80 e 443 são reservadas ao proxy.');
+
+						return false;
+					}
+				}
+			}
+
+			showError('');
+
+			return true;
+		}
+
+		function setBusy(value) {
+			busy = value;
+
+			var buttons = wizard.querySelectorAll('[data-proxy-next], [data-proxy-apply], [data-proxy-back]');
+
+			for (var index = 0; index < buttons.length; index++) {
+				buttons[index].disabled = value;
+			}
+		}
+
+		function syncTarget() {
+			var target = checkedValue('target');
+			var fields = wizard.querySelectorAll('[data-proxy-field]');
+
+			for (var index = 0; index < fields.length; index++) {
+				var field = fields[index].getAttribute('data-proxy-field');
+
+				fields[index].hidden = field === 'app' ? target !== 'app' : target !== 'manual';
+			}
+		}
+
+		var targetInputs = wizard.querySelectorAll('[data-proxy-target]');
+
+		for (var targetIndex = 0; targetIndex < targetInputs.length; targetIndex++) {
+			targetInputs[targetIndex].addEventListener('change', syncTarget);
+		}
+
+		var openButton = panel.querySelector('[data-proxy-open]');
+
+		if (openButton) {
+			openButton.addEventListener('click', function () {
+				wizard.hidden = false;
+				show(1);
+				wizard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+			});
+		}
+
+		panel.addEventListener('click', function (event) {
+			var removeButton = event.target.closest('[data-proxy-remove]');
+
+			if (!removeButton) {
+				return;
+			}
+
+			var domain = removeButton.getAttribute('data-proxy-remove') || '';
+
+			if (!window.confirm('Remover o domínio ' + domain + ' do proxy? O certificado é preservado.')) {
+				return;
+			}
+
+			withReauth('/api/proxy/remove', { domain: domain }, function () {
+				window.location.reload();
+			});
+		});
+
+		var backButton = wizard.querySelector('[data-proxy-back]');
+		var nextButton = wizard.querySelector('[data-proxy-next]');
+		var applyButton = wizard.querySelector('[data-proxy-apply]');
+
+		if (backButton) {
+			backButton.addEventListener('click', function () {
+				if (step > 1) {
+					show(step - 1);
+				}
+			});
+		}
+
+		if (nextButton) {
+			nextButton.addEventListener('click', function () {
+				if (busy || !validate(step)) {
+					return;
+				}
+
+				if (step < total) {
+					show(step + 1);
+				}
+
+				refreshPlan();
+			});
+		}
+
+		if (applyButton) {
+			applyButton.addEventListener('click', function () {
+				if (busy) {
+					return;
+				}
+
+				setBusy(true);
+				showError('');
+
+				withReauth('/api/proxy/publish', payload(), function () {
+					window.location.reload();
+				}).then(function () {
+					setBusy(false);
+				});
+			});
+		}
+
+		var reauthConfirm = panel.querySelector('[data-proxy-reauth-confirm]');
+		var reauthCancel = panel.querySelector('[data-proxy-reauth-cancel]');
+		var reauthInput = panel.querySelector('[data-proxy-reauth-password]');
+
+		if (reauthConfirm) {
+			reauthConfirm.addEventListener('click', function () {
+				var password = reauthInput ? (reauthInput.value || '') : '';
+
+				if (password === '') {
+					showReauthError('Informe a senha do administrador.');
+
+					return;
+				}
+
+				showReauthError('');
+
+				post('/reauth', { password: password }).then(function (result) {
+					if (result.status !== 'ok') {
+						showReauthError(result.message || 'Senha inválida.');
+
+						return;
+					}
+
+					showReauth(false);
+
+					if (reauthInput) {
+						reauthInput.value = '';
+					}
+
+					if (pending) {
+						var action = pending;
+
+						pending = null;
+
+						action();
+					}
+				});
+			});
+		}
+
+		if (reauthCancel) {
+			reauthCancel.addEventListener('click', function () {
+				pending = null;
+
+				showReauth(false);
+				showError('Operação cancelada: a senha não foi confirmada.');
+			});
+		}
+
+		show(1);
+		syncTarget();
+	}
+
 	document.addEventListener('DOMContentLoaded', function () {
 		applyTheme(currentTheme());
 
@@ -791,5 +1313,6 @@
 		}
 
 		deployWizard();
+		proxyWizard();
 	});
 })();

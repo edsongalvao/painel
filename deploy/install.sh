@@ -91,7 +91,45 @@ install_packages() {
     apt-get update
     apt-get install -y \
         ca-certificates curl git sqlite3 ufw tar rsync cron util-linux iproute2 \
-        unzip openssh-client
+        unzip openssh-client gnupg
+}
+
+# O Caddy do proxy gerenciado.
+#
+# É o repositório oficial do Caddy, e a instalação serve a uma unidade
+# própria (tinypanel-proxy.service), separada do runtime do painel. Um Caddy
+# ou Nginx já instalado no host não é tocado: o painel apenas o detecta e
+# avisa que a porta 80 está ocupada.
+install_caddy() {
+    if command -v caddy >/dev/null 2>&1; then
+        log "caddy já está instalado: o proxy gerenciado passa a usá-lo em uma instância própria"
+        CADDY_INSTALLED_BY_PANEL=0
+        return 0
+    fi
+
+    log "instalando o Caddy do proxy gerenciado"
+
+    # O repositório do Caddy assina com a chave em /usr/share/keyrings — é o
+    # caminho que a própria lista de repositório declara. Gravar a chave em
+    # outro lugar faz o apt recusar o repositório com "NO_PUBKEY".
+    local keyring="/usr/share/keyrings/caddy-stable-archive-keyring.gpg"
+
+    install -m 0755 -d /usr/share/keyrings
+
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key \
+        | gpg --dearmor --yes -o "$keyring"
+
+    [ -s "$keyring" ] || fail "não foi possível importar a chave do repositório do Caddy"
+
+    chmod 0644 "$keyring"
+
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
+        > /etc/apt/sources.list.d/caddy-stable.list
+
+    apt-get update -qq
+    apt-get install -y --no-install-recommends caddy
+
+    CADDY_INSTALLED_BY_PANEL=1
 }
 
 # O Docker Engine vem do repositório oficial, e não do docker.io do Debian:
@@ -153,6 +191,14 @@ ensure_directories() {
     # gravável para o perfil por domínio (emissão ACME).
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR"
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR/caddy"
+
+    # O proxy gerenciado tem o próprio armazenamento de certificados, separado
+    # do Caddy do painel: os dois nunca dividem um diretório de chaves.
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR/proxy"
+
+    # O Caddyfile do proxy gerenciado. O diretório é do usuário do painel,
+    # porque é o painel quem reescreve a região dos sites a cada publicação.
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_CONFIG_DIR/proxy"
 }
 
 set_panel_permissions() {
@@ -471,6 +517,14 @@ install_environment_file() {
         printf 'SERVER_ROOT=%s\n' "$PANEL_DIR/public"
         printf 'XDG_DATA_HOME=%s\n' "$PANEL_STATE_DIR"
         printf 'XDG_CONFIG_HOME=%s\n' "$PANEL_STATE_DIR"
+        printf 'PANEL_PROXY_CADDYFILE=%s\n' "$PANEL_CONFIG_DIR/proxy/Caddyfile"
+        printf 'PANEL_PROXY_STORAGE=%s\n' "$PANEL_STATE_DIR/proxy"
+
+        # O e-mail do ACME é opcional: sem ele o Caddy emite o certificado do
+        # jeito mesmo, apenas sem avisos de expiração.
+        if [ -n "${PANEL_ACME_EMAIL:-}" ]; then
+            printf 'PANEL_ACME_EMAIL=%s\n' "$PANEL_ACME_EMAIL"
+        fi
     } > "$env_file"
 
     chmod 0640 "$env_file"
@@ -493,6 +547,48 @@ install_config() {
     rm -f "$service_file"
 
     install_environment_file
+}
+
+# O proxy gerenciado.
+#
+# É uma unidade própria, com o próprio Caddyfile e o próprio armazenamento de
+# certificados. O serviço do painel e o proxy não compartilham processo nem
+# arquivo de configuração.
+install_proxy_service() {
+    log "instalando o proxy gerenciado"
+
+    local service_file
+    service_file="$(mktemp)"
+
+    sed -e "s|/opt/tinypanel|${PANEL_DIR}|g" -e "s|/var/lib/tinypanel|${PANEL_STATE_DIR}|g" \
+        "$PANEL_DIR/config/systemd/tinypanel-proxy.service" > "$service_file"
+
+    install -m 0644 -o root -g root "$service_file" /etc/systemd/system/tinypanel-proxy.service
+    rm -f "$service_file"
+
+    systemctl daemon-reload
+
+    # O serviço padrão do pacote do Caddy escuta as portas 80 e 443 com a
+    # configuração de fábrica. Ele só é desligado quando foi o próprio
+    # instalador a trazer o Caddy: um Caddy que já estava no host é
+    # preservado, e o painel apenas avisa do conflito.
+    if [ "${CADDY_INSTALLED_BY_PANEL:-0}" = "1" ]; then
+        systemctl disable --now caddy.service >/dev/null 2>&1 || true
+    fi
+
+    # A configuração inicial é escrita pelo próprio painel, para que o
+    # arquivo nasça no mesmo formato que o painel reescreve a cada publicação.
+    runuser -u "$PANEL_USER" -- env HOME="$PANEL_DIR" \
+        PANEL_CONFIG_DIR="$PANEL_CONFIG_DIR" PANEL_DATA_DIR="$PANEL_DIR/data" \
+        "$FRANKENPHP_BINARY" php-cli "$PANEL_DIR/bin/panel-cli.php" proxy:init >/dev/null \
+        || warn "não foi possível escrever a configuração inicial do proxy gerenciado"
+
+    systemctl enable tinypanel-proxy.service >/dev/null 2>&1 \
+        || warn "não foi possível habilitar o proxy gerenciado"
+
+    if ! systemctl start tinypanel-proxy.service >/dev/null 2>&1; then
+        warn "o proxy gerenciado não subiu: as portas 80 e 443 podem estar ocupadas por outro serviço"
+    fi
 }
 
 install_wrapper() {
@@ -525,6 +621,19 @@ configure_firewall() {
         else
             warn "não foi possível liberar a porta ${PANEL_PORT}/tcp no UFW"
         fi
+
+        # As portas do proxy: elas são liberadas para que o perfil por domínio
+        # funcione. Um proxy já instalado no host continua com as suas
+        # próprias regras — o painel não as altera.
+        local port
+
+        for port in 80 443; do
+            if ufw allow "${port}/tcp" >/dev/null 2>&1; then
+                log "UFW: porta ${port}/tcp liberada para o proxy"
+            else
+                warn "não foi possível liberar a porta ${port}/tcp no UFW"
+            fi
+        done
     else
         warn "UFW inativo: a porta ${PANEL_PORT}/tcp permanece bloqueada até a ativação do firewall"
     fi
@@ -571,6 +680,7 @@ main() {
 
     install_packages
     install_docker
+    install_caddy
     ensure_user
     ensure_directories
     ensure_secret_key
@@ -585,6 +695,7 @@ main() {
     report_tls_ports
     install_config
     install_wrapper
+    install_proxy_service
     configure_firewall
 
     systemctl daemon-reload

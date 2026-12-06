@@ -208,10 +208,20 @@ propriedades do deploy travadas por teste: nenhum `.env` persistente e
 nenhum valor no YAML — as variáveis viajam pela entrada padrão do wrapper
 e entram no ambiente do processo do Compose. O caminho foi validado na VPS
 com um container de verdade: a aplicação sobe, a variável chega ao
-container e a aplicação responde na porta publicada. O fluxo `proxy`, o
-`static_php`, a configuração de domínio gerada, o SSL automático e a
-preservação do Caddy, do Nginx e dos certificados existentes continuam
-pendentes.
+container e a aplicação responde na porta publicada.
+
+O fluxo `proxy` também está entregue. A publicação de domínios acontece por
+um **proxy gerenciado**, que é uma instância própria do Caddy: ela lê
+apenas o Caddyfile do painel (`/etc/tinypanel/proxy/Caddyfile`) e roda na
+unidade `tinypanel-proxy.service`, separada do runtime do painel. Um Caddy ou
+Nginx já instalado no host nunca é lido, reescrito nem reiniciado — ele é
+detectado, e a publicação é **bloqueada** enquanto a porta 80 ou 443 estiver
+com outro serviço. O certificado é emitido pelo próprio proxy, por ACME, com
+renovação automática; a remoção de um domínio tira o site do ar e preserva o
+certificado em disco.
+
+O fluxo `static_php` continua pendente, e a emissão real de certificado ainda
+precisa de um domínio de teste na VPS Linux.
 
 ---
 
@@ -436,6 +446,8 @@ O módulo `src/Exposure/` concentra a lógica de exposição: detecção de IP p
 O módulo `src/Http/` traz o núcleo de transporte (Request, Response, Router e View). O `src/Http/Pages.php` reúne os componentes reutilizáveis da interface — toolbar, tabela, estado vazio, painel de detalhe, faixa informativa e zona de perigo — e o `src/System/Navigation.php` mantém a lista única de itens que alimenta a sidebar, o breadcrumb e o título de cada página. O `src/System/Application.php` monta o contêiner por processo, resolve a sessão do cookie e aplica o filtro de permissão e CSRF antes de cada handler.
 
 O módulo `src/Telemetry/` cobre a observabilidade do host: `ProcMetricsSource` lê o `/proc` do Linux, `MetricStore` guarda uma amostra por minuto com retenção de 24 horas, `SystemMetrics` produz o retrato único consumido pela interface e pelo stream, `ServiceStatus` verifica Painel, Docker, proxy e UFW por arquivo e binário, e `MetricsStream` emite os frames SSE com heartbeat e duração limitada.
+
+O módulo `src/Proxy/` cobre a publicação de domínios: `DomainName` valida e normaliza o FQDN, `ProxyPlan` monta o plano de publicação (destino, upstream e modo de TLS) e `ManagedCaddyfile` gera o arquivo do proxy gerenciado — a região entre marcadores é reescrita a cada publicação, e o que está fora dela é preservado. `HostState` interpreta o que o wrapper privilegiado viu das portas 80 e 443, `DnsResolver` e `PublicIpResolver` comparam o registro DNS com o IP público da VPS, `CertificateReader` lê o certificado emitido e `ProxyService` orquestra a publicação: o arquivo novo é gravado, o proxy o carrega e só então o domínio entra no banco — se o proxy recusar a configuração, o arquivo anterior volta.
 
 ---
 

@@ -18,6 +18,16 @@ use Panel\Http\Response;
 use Panel\Http\Router;
 use Panel\Http\View;
 use Panel\Http\Pages;
+use Panel\Proxy\CertificateReader;
+use Panel\Proxy\DnsResolver;
+use Panel\Proxy\DomainName;
+use Panel\Proxy\ManagedCaddyfile;
+use Panel\Proxy\ProxyException;
+use Panel\Proxy\ProxyRunner;
+use Panel\Proxy\ProxyService;
+use Panel\Proxy\ProxySite;
+use Panel\Proxy\ProxyWrapper;
+use Panel\Proxy\PublicIpResolver;
 use Panel\Security\Csrf;
 use Panel\Security\GateService;
 use Panel\Security\Reauth;
@@ -73,6 +83,12 @@ final class Application
     /** Wrapper usado no deploy; substituído nos testes. */
     private ?WrapperRunner $deployWrapper = null;
 
+    /** Operações de proxy no host; substituídas nos testes. */
+    private ?ProxyRunner $proxyRunner = null;
+
+    /** Serviço de proxy pronto; substituído nos testes. */
+    private ?ProxyService $proxyService = null;
+
     /* Estado da requisição — descartado em terminate(). */
     private ?User $user = null;
 
@@ -113,8 +129,12 @@ final class Application
         $this->startedAt = microtime(true);
     }
 
-    public static function create(string $panelDir, ?WrapperRunner $wrapper = null): self
-    {
+    public static function create(
+        string $panelDir,
+        ?WrapperRunner $wrapper = null,
+        ?ProxyRunner $proxyRunner = null,
+        ?ProxyService $proxyService = null,
+    ): self {
         $config = Config::fromEnvironment($panelDir);
 
         $database = new Database($config->databasePath());
@@ -158,6 +178,8 @@ final class Application
         );
 
         $application->deployWrapper = $wrapper;
+        $application->proxyRunner = $proxyRunner;
+        $application->proxyService = $proxyService;
 
         $application->registerRoutes();
 
@@ -171,6 +193,8 @@ final class Application
         string $panelDir,
         Database $database,
         ?WrapperRunner $wrapper = null,
+        ?ProxyRunner $proxyRunner = null,
+        ?ProxyService $proxyService = null,
     ): self {
         $config = Config::fromEnvironment($panelDir);
 
@@ -214,6 +238,8 @@ final class Application
         );
 
         $application->deployWrapper = $wrapper;
+        $application->proxyRunner = $proxyRunner;
+        $application->proxyService = $proxyService;
 
         $application->registerRoutes();
 
@@ -314,6 +340,38 @@ final class Application
         );
     }
 
+    /**
+     * Serviço de proxy.
+     *
+     * O proxy gerenciado tem o próprio Caddyfile, fora do webroot, e o
+     * próprio armazenamento de certificados. Nenhum arquivo de host é lido
+     * ou reescrito: as duas operações que dependem de privilégio — ler o
+     * estado das portas e recarregar o proxy — passam pelo wrapper.
+     */
+    public function proxyService(): ProxyService
+    {
+        if ($this->proxyService !== null) {
+            return $this->proxyService;
+        }
+
+        $caddyfile = new ManagedCaddyfile(
+            $this->config->proxyCaddyfilePath(),
+            $this->config->proxyStorageRoot(),
+            $this->config->proxyAdminAddress(),
+            $this->config->acmeEmail(),
+        );
+
+        return new ProxyService(
+            $this->database,
+            $caddyfile,
+            $this->proxyRunner ?? new ProxyWrapper(),
+            new CertificateReader($caddyfile),
+            new DnsResolver(),
+            new PublicIpResolver(),
+            $this->config->port,
+        );
+    }
+
     public function currentUser(): ?User
     {
         return $this->user;
@@ -371,7 +429,7 @@ final class Application
     }
 
     /**
-     * @param array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool} $route
+     * @param array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool, requiresReauth: bool} $route
      */
     private function guard(array $route, Request $request): ?Response
     {
@@ -411,6 +469,24 @@ final class Application
             );
 
             return Response::html(View::forbidden(), 403);
+        }
+
+        // A reautenticação é exigida nas operações que emitem certificado ou
+        // mudam o perfil de exposição do painel: a senha é reconfirmada e a
+        // marca vale por 15 minutos.
+        if ($route['requiresReauth'] && ($this->session === null || !$this->reauth->isValid($this->session))) {
+            $this->audit->record(
+                $this->user->id,
+                'reauth.required',
+                $request->path,
+                $request->clientIp()
+            );
+
+            return Response::json([
+                'status' => 'error',
+                'reauth_required' => true,
+                'message' => 'Confirme a senha para publicar o domínio.',
+            ], 403);
         }
 
         return null;
@@ -483,6 +559,17 @@ final class Application
         // sem gravá-las em disco.
         $this->router->post('/api/deploy/plan', fn (Request $request): Response => $this->planDeploy($request), GateService::PERMISSION_APP_SAVE);
         $this->router->post('/api/deploy/apply', fn (Request $request): Response => $this->applyDeploy($request), GateService::PERMISSION_APP_SAVE);
+
+        // Proxy gerenciado: publicação de domínios. O plano é recalculado no
+        // servidor a cada passo, e a publicação só acontece quando as
+        // portas 80 e 443 não estão com outro serviço.
+        //
+        // Publicar e remover exigem reautenticação por senha: é o que protege
+        // a emissão do certificado (RF-16 e RNF-08).
+        $this->router->post('/api/proxy/plan', fn (Request $request): Response => $this->planProxy($request), GateService::PERMISSION_EXPOSURE_MANAGE);
+        $this->router->post('/api/proxy/publish', fn (Request $request): Response => $this->publishProxy($request), GateService::PERMISSION_EXPOSURE_MANAGE, true, true);
+        $this->router->post('/api/proxy/remove', fn (Request $request): Response => $this->removeProxy($request), GateService::PERMISSION_EXPOSURE_MANAGE, true, true);
+        $this->router->get('/api/proxy/status', fn (): Response => Response::json($this->proxyStatusPayload()), GateService::PERMISSION_EXPOSURE_MANAGE);
 
         $this->router->get(
             '/api/metrics',
@@ -690,6 +777,9 @@ final class Application
 
     private function renderDomains(): Response
     {
+        $proxy = $this->proxyService();
+        $status = $proxy->status();
+
         $domains = $this->database->fetchAll('SELECT * FROM panel_domains ORDER BY id');
         $panelDomains = [];
         $customDomains = [];
@@ -723,7 +813,8 @@ final class Application
         }
 
         $content = Pages::pageHeader('Domínios', 'Endereços publicados pelo painel e pelas aplicações.')
-            . '<section class="tp-card mt-6">'
+            . Pages::proxyPanel($status, $status['sites'] ?? [], $proxy->applications())
+            . '<section class="tp-card mt-4">'
             . '<header class="tp-card-header"><div><h2 class="tp-card-title">Domínio do painel</h2>'
             . '<p class="tp-card-subtitle">Endereço pelo qual este painel é acessado.</p></div>'
             . '<button type="button" class="btn btn-sm bg-base-content text-base-100">Adicionar domínio</button></header>'
@@ -1348,6 +1439,120 @@ final class Application
             'public_port' => (string) $request->post('public_port', ''),
             'memory' => (string) $request->post('memory', ''),
             'variables' => $variables,
+        ];
+    }
+
+    /**
+     * Monta o plano de publicação de um domínio.
+     *
+     * O navegador manda os campos do formulário e recebe o plano de volta: ele
+     * nunca monta a configuração do proxy.
+     */
+    private function planProxy(Request $request): Response
+    {
+        $service = $this->proxyService();
+
+        try {
+            $plan = $service->plan($this->proxyInput($request));
+        } catch (ProxyException $exception) {
+            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+        }
+
+        return Response::json([
+            'status' => 'ok',
+            'plan' => $plan->toArray(),
+            'warnings' => $service->warnings($plan),
+            'dns' => $service->dnsReport($plan->domain->value),
+        ]);
+    }
+
+    /**
+     * Publica o domínio no proxy gerenciado.
+     */
+    private function publishProxy(Request $request): Response
+    {
+        $service = $this->proxyService();
+
+        try {
+            $plan = $service->plan($this->proxyInput($request));
+            $result = $service->publish($plan);
+        } catch (ProxyException $exception) {
+            $this->audit->record(
+                $this->user?->id,
+                'proxy.publish.failed',
+                (string) $request->post('domain', ''),
+                $request->clientIp()
+            );
+
+            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+        } catch (\Throwable) {
+            return Response::json(
+                ['status' => 'error', 'message' => 'Falha inesperada na publicação do domínio.'],
+                500
+            );
+        }
+
+        $this->audit->record(
+            $this->user?->id,
+            'proxy.site.published',
+            $plan->domain->value,
+            $request->clientIp(),
+            ['target' => $plan->target, 'ssl_mode' => $plan->sslMode, 'upstream' => $plan->upstream()]
+        );
+
+        return Response::json([
+            'status' => 'ok',
+            'site' => $result['site'],
+            'certificate' => $result['certificate'],
+        ]);
+    }
+
+    /**
+     * Remove o domínio publicado.
+     */
+    private function removeProxy(Request $request): Response
+    {
+        $domain = strtolower(trim((string) $request->post('domain', '')));
+
+        if (!DomainName::isValid($domain)) {
+            return Response::json(['status' => 'error', 'message' => 'Domínio inválido.'], 422);
+        }
+
+        try {
+            $this->proxyService()->remove($domain);
+        } catch (ProxyException $exception) {
+            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+        }
+
+        $this->audit->record($this->user?->id, 'proxy.site.removed', $domain, $request->clientIp());
+
+        return Response::json(['status' => 'ok', 'domain' => $domain]);
+    }
+
+    /**
+     * O retrato do proxy para a API.
+     *
+     * @return array<string, mixed>
+     */
+    private function proxyStatusPayload(): array
+    {
+        return $this->proxyService()->status();
+    }
+
+    /**
+     * Os dados do formulário de publicação.
+     *
+     * @return array<string, mixed>
+     */
+    private function proxyInput(Request $request): array
+    {
+        return [
+            'domain' => (string) $request->post('domain', ''),
+            'target' => (string) $request->post('target', ProxySite::TARGET_APP),
+            'app' => (string) $request->post('app', ''),
+            'upstream_host' => (string) $request->post('upstream_host', ''),
+            'upstream_port' => (string) $request->post('upstream_port', ''),
+            'ssl_mode' => (string) $request->post('ssl_mode', ProxySite::SSL_AUTO),
         ];
     }
 

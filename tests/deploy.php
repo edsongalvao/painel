@@ -602,7 +602,7 @@ $assert('o gerador de YAML escreve os nomes no environment', str_contains($build
 
 echo "\nEsquema do banco\n";
 
-$assert('a migração 2 foi aplicada', $database->schemaVersion() === 2, 'versão ' . $database->schemaVersion());
+$assert('a migração 3 foi aplicada', $database->schemaVersion() === 3, 'versão ' . $database->schemaVersion());
 
 $tables = $database->fetchAll("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'app_variables'");
 

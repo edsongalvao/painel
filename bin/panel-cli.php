@@ -17,10 +17,12 @@ declare(strict_types=1);
  *   user:password           troca a senha de um usuário
  *   session:revoke          revoga as sessões de um usuário ou todas
  *   audit:list              mostra as últimas entradas de auditoria
+ *   proxy:init              escreve a configuração inicial do proxy gerenciado
  */
 
 namespace Panel;
 
+use Panel\Proxy\ManagedCaddyfile;
 use Panel\Security\EnvCipher;
 use Panel\Security\EnvStore;
 use Panel\Security\GateService;
@@ -257,6 +259,24 @@ switch ($command) {
 
         break;
 
+    case 'proxy:init':
+        $caddyfile = new ManagedCaddyfile(
+            $application->config()->proxyCaddyfilePath(),
+            $application->config()->proxyStorageRoot(),
+            $application->config()->proxyAdminAddress(),
+            $application->config()->acmeEmail(),
+        );
+
+        try {
+            $caddyfile->write([]);
+        } catch (\Throwable $exception) {
+            $fail($exception->getMessage());
+        }
+
+        printf("Configuração do proxy gerenciado pronta em %s.\n", $caddyfile->path());
+
+        break;
+
     case '':
     case '-h':
     case '--help':
@@ -270,6 +290,7 @@ switch ($command) {
           user:password --email=... [--password=...]
           session:revoke [--email=...]
           audit:list [--limit=25]
+          proxy:init
           env:list
           env:set --name=NOME          (o valor é lido da entrada padrão)
           env:get --name=NOME [--reveal]

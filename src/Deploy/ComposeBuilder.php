@@ -141,6 +141,61 @@ final class ComposeBuilder
         return preg_match('/^[a-z0-9]([a-z0-9-]{1,62}[a-z0-9])?$/', $slug) === 1;
     }
 
+    /**
+     * A porta que o container publica no host, lida do compose.yaml.
+     *
+     * O arquivo é escrito pelo próprio painel, então o formato é conhecido:
+     * a linha de `ports:` traz "host:container" (ou "ip:host:container").
+     * O proxy usa essa porta para montar o upstream do site.
+     */
+    public static function publishedPort(string $yaml): ?int
+    {
+        $inPorts = false;
+
+        foreach (preg_split('/\R/', $yaml) ?: [] as $line) {
+            $trimmed = trim($line);
+
+            if ($trimmed === '' || str_starts_with($trimmed, '#')) {
+                continue;
+            }
+
+            if (preg_match('/^ports:\s*$/', $trimmed) === 1) {
+                $inPorts = true;
+
+                continue;
+            }
+
+            if (!$inPorts) {
+                continue;
+            }
+
+            // A lista de portas termina quando a indentação volta ao nível do
+            // serviço.
+            if (preg_match('/^\s{0,4}\S/', $line) === 1 && !str_starts_with($trimmed, '-')) {
+                break;
+            }
+
+            if (!str_starts_with($trimmed, '-')) {
+                continue;
+            }
+
+            $value = trim(substr($trimmed, 1));
+            $value = trim($value, "\"'");
+            $parts = explode(':', $value);
+            $host = count($parts) === 3 ? $parts[1] : ($parts[0] ?? '');
+
+            if ($host !== '' && preg_match('/^[0-9]{1,5}$/', $host) === 1) {
+                $port = (int) $host;
+
+                if ($port > 0 && $port <= 65535) {
+                    return $port;
+                }
+            }
+        }
+
+        return null;
+    }
+
     public static function isValidImage(string $image): bool
     {
         return preg_match(self::IMAGE_PATTERN, $image) === 1;

@@ -158,6 +158,27 @@ final class Migrator
             SQL,
             'CREATE INDEX IF NOT EXISTS idx_app_variables_app ON app_variables (app_id)',
         ],
+        3 => [
+            // Os sites publicados pelo proxy gerenciado. O Caddyfile do painel
+            // é o que está no ar; esta tabela é o registro do que o painel
+            // administrou — e o que ele sabe recriar.
+            <<<'SQL'
+            CREATE TABLE IF NOT EXISTS proxy_sites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL UNIQUE,
+                target TEXT NOT NULL,
+                app_slug TEXT,
+                upstream TEXT NOT NULL,
+                ssl_mode TEXT NOT NULL DEFAULT 'auto',
+                status TEXT NOT NULL DEFAULT 'pending',
+                cert_expires_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            SQL,
+            'CREATE INDEX IF NOT EXISTS idx_proxy_sites_status ON proxy_sites (status)',
+        ],
     ];
 
     public function __construct(private readonly Database $database)

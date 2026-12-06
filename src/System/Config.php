@@ -71,6 +71,53 @@ final class Config
         return $this->dataDir . '/apps';
     }
 
+    /**
+     * O Caddyfile do proxy gerenciado.
+     *
+     * É o único arquivo que o painel escreve para configurar o proxy. Ele fica
+     * fora do webroot e em um diretório próprio, separado do Caddyfile do
+     * próprio painel.
+     */
+    public function proxyCaddyfilePath(): string
+    {
+        return self::env('PANEL_PROXY_CADDYFILE', $this->configDir . '/proxy/Caddyfile');
+    }
+
+    /**
+     * Onde o proxy gerenciado guarda certificados e chaves.
+     *
+     * O padrão é ao lado do armazenamento do Caddy do próprio painel, dentro
+     * de XDG_DATA_HOME: os dois nunca dividem um diretório de chaves, e o
+     * caminho é o mesmo que a unidade do proxy tem permissão de gravar.
+     */
+    public function proxyStorageRoot(): string
+    {
+        $state = rtrim(self::env('XDG_DATA_HOME', $this->dataDir), '/');
+
+        return self::env('PANEL_PROXY_STORAGE', $state . '/proxy');
+    }
+
+    /**
+     * O endereço da API de administração do proxy gerenciado.
+     *
+     * Fica em loopback: a API do Caddy permite recarregar a configuração e
+     * ler certificados, e não deve escutar na rede.
+     */
+    public function proxyAdminAddress(): string
+    {
+        return self::env('PANEL_PROXY_ADMIN', '127.0.0.1:2020');
+    }
+
+    /**
+     * O e-mail do ACME, quando o administrador configurou um.
+     */
+    public function acmeEmail(): ?string
+    {
+        $email = self::env('PANEL_ACME_EMAIL', '');
+
+        return $email === '' ? null : $email;
+    }
+
     public function isProduction(): bool
     {
         return !$this->debug;

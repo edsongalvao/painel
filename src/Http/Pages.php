@@ -694,11 +694,446 @@ final class Pages
     }
 
     /**
+     * A seção do proxy gerenciado.
+     *
+     * Mostra o estado do proxy e das portas 80 e 443, a lista de sites
+     * publicados e o wizard de publicação. O painel escreve apenas no
+     * próprio Caddyfile: um proxy já instalado no host aparece como aviso,
+     * nunca como algo que o painel vai substituir.
+     *
+     * @param array<string, mixed> $status
+     * @param list<array<string, mixed>> $sites
+     * @param array<string, array{name: string, port: int|null}> $apps
+     */
+    public static function proxyPanel(array $status, array $sites, array $apps): string
+    {
+        $state = self::proxyStateCard($status);
+        $table = self::proxySitesTable($sites);
+        $wizard = self::proxyWizard($apps);
+
+        $blocked = $status['blocked_port'] ?? null;
+
+        $warning = '';
+
+        if (is_array($blocked)) {
+            $warning = self::alert(
+                'A porta ' . (int) ($blocked['port'] ?? 0) . ' está ocupada por '
+                . (string) ($blocked['name'] ?? 'outro processo')
+                . '. O painel não altera serviços existentes: a publicação de domínios fica bloqueada enquanto a porta estiver ocupada.',
+                'danger'
+            );
+        } elseif (($status['managed'] ?? '') === 'ausente') {
+            $warning = self::alert(
+                'O proxy gerenciado não está instalado neste host. A publicação de domínios só funciona depois que o serviço é instalado.',
+                'warning'
+            );
+        } elseif (($status['managed'] ?? '') === 'desconhecido') {
+            $warning = self::alert(
+                'Não foi possível ler o estado do proxy gerenciado. A publicação de domínios fica bloqueada até que o wrapper responda.',
+                'warning'
+            );
+        }
+
+        return <<<HTML
+        <section class="tp-card mt-6" data-proxy-panel>
+            <header class="tp-card-header">
+                <div>
+                    <h2 class="tp-card-title">Proxy gerenciado</h2>
+                    <p class="tp-card-subtitle">Instância própria do Caddy, separada do runtime do painel.</p>
+                </div>
+                <button type="button" class="btn btn-sm bg-base-content text-base-100" data-proxy-open>
+                    Publicar domínio
+                </button>
+            </header>
+            <div class="tp-card-body">
+                {$warning}
+                {$state}
+                <div class="mt-5">{$table}</div>
+                {$wizard}
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * O estado do proxy e das portas reservadas.
+     *
+     * @param array<string, mixed> $status
+     */
+    private static function proxyStateCard(array $status): string
+    {
+        $managed = (string) ($status['managed'] ?? 'ausente');
+
+        $managedLabel = match ($managed) {
+            'active' => 'Ativo',
+            'inactive' => 'Instalado, mas parado',
+            'ausente' => 'Não instalado',
+            default => 'Indesconhecido',
+        };
+
+        $details = [
+            ['label' => 'Proxy gerenciado', 'value' => $managedLabel],
+            ['label' => 'Porta 80', 'value' => self::portLabel((string) ($status['port80'] ?? 'desconhecido'))],
+            ['label' => 'Porta 443', 'value' => self::portLabel((string) ($status['port443'] ?? 'desconhecido'))],
+        ];
+
+        $hostProxies = $status['host_proxies'] ?? [];
+
+        $details[] = [
+            'label' => 'Proxy externo no host',
+            'value' => is_array($hostProxies) && $hostProxies !== []
+                ? implode(', ', array_map('strval', $hostProxies))
+                : 'Nenhum',
+        ];
+
+        return self::detailPanel($details);
+    }
+
+    /**
+     * O texto de uma porta do proxy.
+     */
+    private static function portLabel(string $state): string
+    {
+        return match ($state) {
+            'livre' => 'Livre',
+            'gerenciado' => 'Do painel',
+            'desconhecido' => 'Desconhecida',
+            default => 'Ocupada por outro serviço',
+        };
+    }
+
+    /**
+     * A tabela dos sites publicados.
+     *
+     * @param list<array<string, mixed>> $sites
+     */
+    private static function proxySitesTable(array $sites): string
+    {
+        if ($sites === []) {
+            return self::emptyState(
+                'globe',
+                'Nenhum domínio publicado',
+                'Publique um domínio para servir sua aplicação em HTTPS, com certificado válido.',
+                [],
+                'Use "Publicar domínio" para começar.'
+            );
+        }
+
+        $rows = [];
+
+        foreach ($sites as $site) {
+            $domain = (string) ($site['domain'] ?? '');
+            $certificate = $site['certificate'] ?? null;
+
+            $expires = '—';
+
+            if (is_array($certificate) && isset($certificate['expiresAt'])) {
+                $expires = (string) $certificate['expiresAt'];
+            }
+
+            $status = (string) ($site['status'] ?? 'pending');
+
+            $statusLabel = $status === 'issued' ? 'Publicado' : 'Aguardando certificado';
+
+            $rows[] = [
+                '<span class="tp-code">' . View::escape($domain) . '</span>',
+                '<span class="tp-code text-[11px]">' . View::escape((string) ($site['upstream'] ?? '')) . '</span>',
+                '<span class="tp-pill ' . ($status === 'issued' ? 'tp-pill-success' : 'tp-pill-muted') . '">'
+                    . View::escape($statusLabel) . '</span>',
+                '<span class="tp-code text-[11px]">' . View::escape($expires) . '</span>',
+                '<button type="button" class="btn btn-ghost btn-xs" data-proxy-remove="'
+                    . View::escape($domain) . '">Remover</button>',
+            ];
+        }
+
+        return self::table(['Domínio', 'Destino', 'Estado', 'Certificado', ''], $rows);
+    }
+
+    /**
+     * O wizard de publicação de domínio.
+     *
+     * São quatro etapas: domínio, destino, TLS e revisão. O plano é
+     * recalculado no servidor a cada passo — o navegador nunca decide o que
+     * entra na configuração do proxy.
+     *
+     * @param array<string, array{name: string, port: int|null}> $apps
+     */
+    private static function proxyWizard(array $apps): string
+    {
+        $rail = self::proxyWizardRail();
+        $domain = self::proxyWizardStepDomain();
+        $target = self::proxyWizardStepTarget($apps);
+        $tls = self::proxyWizardStepTls();
+        $review = self::proxyWizardStepReview();
+        $footer = self::proxyWizardFooter();
+        $reauth = self::proxyReauthBlock();
+
+        $icon = View::icon('globe', 'size-5');
+
+        return <<<HTML
+        <div class="mt-6" data-proxy-wizard hidden>
+            <div class="tp-card">
+                <header class="tp-card-header">
+                    <div class="flex min-w-0 items-center gap-3">
+                        <span class="tp-env-mark">{$icon}</span>
+                        <div class="min-w-0">
+                            <h3 class="tp-card-title">Publicar domínio</h3>
+                            <p class="tp-card-subtitle">O painel escreve apenas no próprio Caddyfile do proxy gerenciado.</p>
+                        </div>
+                    </div>
+                </header>
+                <div class="tp-card-body">
+                    {$rail}
+                    <div class="mt-5" data-proxy-error hidden role="alert"></div>
+                    <div data-proxy-warning hidden class="mt-4"></div>
+                    {$domain}
+                    {$target}
+                    {$tls}
+                    {$review}
+                    {$footer}
+                </div>
+            </div>
+        </div>
+
+        {$reauth}
+        HTML;
+    }
+
+    /**
+     * A trilha das etapas do proxy.
+     */
+    private static function proxyWizardRail(): string
+    {
+        $steps = [
+            ['id' => 1, 'label' => 'Domínio'],
+            ['id' => 2, 'label' => 'Destino'],
+            ['id' => 3, 'label' => 'TLS'],
+            ['id' => 4, 'label' => 'Revisão'],
+        ];
+
+        $html = '<ol class="tp-wizard-rail">';
+
+        foreach ($steps as $step) {
+            $html .= '<li class="tp-wizard-step" data-proxy-rail="' . (int) $step['id'] . '">'
+                . '<span class="tp-wizard-dot">' . (int) $step['id'] . '</span>'
+                . '<span class="tp-wizard-step-label">' . View::escape($step['label']) . '</span>'
+                . '</li>';
+        }
+
+        return $html . '</ol>';
+    }
+
+    /**
+     * Etapa 1 — o domínio a publicar.
+     */
+    private static function proxyWizardStepDomain(): string
+    {
+        return <<<HTML
+        <section class="tp-wizard-panel" data-proxy-step="1">
+            <label class="block">
+                <span class="mb-1.5 block text-[13px] font-medium">Domínio</span>
+                <input type="text" name="domain" placeholder="app.exemplo.com" autocomplete="off"
+                    class="input w-full font-mono" />
+                <span class="mt-1 block text-[11px] text-base-content/50">
+                    Aponte um registro A do domínio para o IP público da VPS. O certificado é emitido depois da propagação.
+                </span>
+            </label>
+            <div class="mt-3" data-proxy-dns></div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Etapa 2 — o que o domínio serve.
+     *
+     * @param array<string, array{name: string, port: int|null}> $apps
+     */
+    private static function proxyWizardStepTarget(array $apps): string
+    {
+        $options = '';
+
+        foreach ($apps as $slug => $app) {
+            $port = $app['port'];
+
+            $options .= '<option value="' . View::escape((string) $slug) . '"'
+                . ($port === null ? ' disabled' : '') . '>'
+                . View::escape($app['name'])
+                . ($port === null ? ' — sem porta publicada' : ' — porta ' . (int) $port)
+                . '</option>';
+        }
+
+        $appField = $options === ''
+            ? '<p class="mt-1 block text-[11px] text-base-content/50">Nenhuma aplicação publicada tem porta no host.</p>'
+            : '';
+
+        $select = $options === ''
+            ? ''
+            : '<select name="app" class="select w-full">' . $options . '</select>';
+
+        return <<<HTML
+        <section class="tp-wizard-panel" data-proxy-step="2" hidden>
+            <div class="grid gap-4 md:grid-cols-3">
+                <label class="tp-preset">
+                    <input type="radio" name="target" value="app" checked class="mt-0.5 size-4 shrink-0 accent-primary" data-proxy-target />
+                    <span class="min-w-0">
+                        <span class="block text-[13px] font-semibold">Aplicação</span>
+                        <span class="block text-[12px] leading-relaxed text-base-content/60">Publica o domínio de uma aplicação do painel.</span>
+                    </span>
+                </label>
+                <label class="tp-preset">
+                    <input type="radio" name="target" value="panel" class="mt-0.5 size-4 shrink-0 accent-primary" data-proxy-target />
+                    <span class="min-w-0">
+                        <span class="block text-[13px] font-semibold">Painel</span>
+                        <span class="block text-[12px] leading-relaxed text-base-content/60">Publica o próprio painel administrativo.</span>
+                    </span>
+                </label>
+                <label class="tp-preset">
+                    <input type="radio" name="target" value="manual" class="mt-0.5 size-4 shrink-0 accent-primary" data-proxy-target />
+                    <span class="min-w-0">
+                        <span class="block text-[13px] font-semibold">Endereço manual</span>
+                        <span class="block text-[12px] leading-relaxed text-base-content/60">Encaminha para um endereço e uma porta.</span>
+                    </span>
+                </label>
+            </div>
+            <div class="mt-5 grid gap-4 md:grid-cols-3">
+                <label class="block" data-proxy-field="app">
+                    <span class="mb-1.5 block text-[13px] font-medium">Aplicação</span>
+                    {$select}
+                    {$appField}
+                </label>
+                <label class="block" data-proxy-field="manual">
+                    <span class="mb-1.5 block text-[13px] font-medium">Endereço de destino</span>
+                    <input type="text" name="upstream_host" placeholder="127.0.0.1" autocomplete="off"
+                        class="input w-full font-mono" />
+                </label>
+                <label class="block" data-proxy-field="manual">
+                    <span class="mb-1.5 block text-[13px] font-medium">Porta de destino</span>
+                    <input type="number" name="upstream_port" min="1" max="65535" placeholder="3000"
+                        autocomplete="off" class="input w-full font-mono" />
+                </label>
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Etapa 3 — o modo de TLS.
+     */
+    private static function proxyWizardStepTls(): string
+    {
+        return <<<HTML
+        <section class="tp-wizard-panel" data-proxy-step="3" hidden>
+            <div class="grid gap-4 md:grid-cols-3">
+                <label class="tp-preset">
+                    <input type="radio" name="ssl_mode" value="auto" checked class="mt-0.5 size-4 shrink-0 accent-primary" data-proxy-ssl />
+                    <span class="min-w-0">
+                        <span class="block text-[13px] font-semibold">Automático</span>
+                        <span class="block text-[12px] leading-relaxed text-base-content/60">O proxy emite o certificado por ACME e renova sozinho.</span>
+                    </span>
+                </label>
+                <label class="tp-preset">
+                    <input type="radio" name="ssl_mode" value="internal" class="mt-0.5 size-4 shrink-0 accent-primary" data-proxy-ssl />
+                    <span class="min-w-0">
+                        <span class="block text-[13px] font-semibold">Certificado interno</span>
+                        <span class="block text-[12px] leading-relaxed text-base-content/60">Certificado do próprio proxy, sem validação pública.</span>
+                    </span>
+                </label>
+                <label class="tp-preset">
+                    <input type="radio" name="ssl_mode" value="none" class="mt-0.5 size-4 shrink-0 accent-primary" data-proxy-ssl />
+                    <span class="min-w-0">
+                        <span class="block text-[13px] font-semibold">Sem TLS</span>
+                        <span class="block text-[12px] leading-relaxed text-base-content/60">O domínio responde em texto claro, pela porta 80.</span>
+                    </span>
+                </label>
+            </div>
+            <div class="mt-4">
+                <p class="text-[12px] leading-relaxed text-base-content/60">
+                    O certificado interno serve para testes. O navegador mostra um aviso de
+                    autoridade não confiável.
+                </p>
+            </div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * Etapa 4 — a revisão do plano.
+     */
+    private static function proxyWizardStepReview(): string
+    {
+        return <<<HTML
+        <section class="tp-wizard-panel" data-proxy-step="4" hidden>
+            <div class="tp-detail" data-proxy-summary></div>
+        </section>
+        HTML;
+    }
+
+    /**
+     * O rodapé do wizard de proxy.
+     */
+    private static function proxyWizardFooter(): string
+    {
+        $backIcon = View::icon('chevron', 'size-4');
+        $nextIcon = View::icon('chevron', 'size-4');
+
+        return <<<HTML
+        <div class="tp-wizard-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-proxy-back>
+                <span class="rotate-180">{$backIcon}</span>Voltar
+            </button>
+            <div class="ml-auto flex items-center gap-2">
+                <span class="tp-code text-[11px] text-base-content/40" data-proxy-progress>Etapa 1 de 4</span>
+                <button type="button" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90"
+                    data-proxy-next>
+                    Continuar{$nextIcon}
+                </button>
+                <button type="button" class="btn btn-sm bg-base-content text-base-100 hover:bg-base-content/90"
+                    data-proxy-apply hidden>
+                    Publicar domínio
+                </button>
+            </div>
+        </div>
+        HTML;
+    }
+
+    /**
+     * O pedido de confirmação de senha.
+     *
+     * A emissão de certificado exige reautenticação (RNF-08): o servidor
+     * recusa a publicação até que a senha do administrador seja reconfirmada.
+     * O bloco fica no painel, e não dentro do wizard, porque a remoção de um
+     * domínio também passa por ele.
+     */
+    private static function proxyReauthBlock(): string
+    {
+        return <<<'HTML'
+        <div class="mt-4" data-proxy-reauth hidden>
+            <div class="tp-alert tp-alert-warning">
+                Esta operação exige a confirmação da senha do administrador. A marca vale por 15 minutos.
+            </div>
+            <div class="mt-3 flex flex-wrap items-end gap-2">
+                <label class="block grow">
+                    <span class="mb-1.5 block text-[13px] font-medium">Senha do administrador</span>
+                    <input type="password" name="reauth_password" data-proxy-reauth-password
+                        autocomplete="current-password" class="input w-full" />
+                </label>
+                <button type="button" class="btn btn-sm bg-base-content text-base-100" data-proxy-reauth-confirm>
+                    Confirmar
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" data-proxy-reauth-cancel>
+                    Cancelar
+                </button>
+            </div>
+            <div class="mt-3" data-proxy-reauth-error hidden></div>
+        </div>
+        HTML;
+    }
+
+    /**
      * @param list<string> $headers
      * @param list<list<string>> $rows
      */
-    public static function table(array $headers, array $rows): string
-    {
+    public static function table(array $headers, array $rows): string    {
         if ($rows === []) {
             return '';
         }

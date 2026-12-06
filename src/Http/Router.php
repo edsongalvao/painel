@@ -14,7 +14,7 @@ namespace Panel\Http;
 final class Router
 {
     /**
-     * @var array<string, array<int, array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool}>>
+     * @var array<string, array<int, array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool, requiresReauth: bool}>>
      */
     private array $routes = [];
 
@@ -35,8 +35,9 @@ final class Router
         callable $handler,
         ?string $permission = null,
         bool $requiresAuth = false,
+        bool $requiresReauth = false,
     ): void {
-        $this->add('POST', $pattern, $handler, $permission, $requiresAuth);
+        $this->add('POST', $pattern, $handler, $permission, $requiresAuth, $requiresReauth);
     }
 
     public function add(
@@ -45,6 +46,7 @@ final class Router
         callable $handler,
         ?string $permission = null,
         bool $requiresAuth = false,
+        bool $requiresReauth = false,
     ): void {
         $method = strtoupper($method);
         $this->routes[$method][] = [
@@ -52,11 +54,12 @@ final class Router
             'handler' => $handler,
             'permission' => $permission,
             'requiresAuth' => $requiresAuth,
+            'requiresReauth' => $requiresReauth,
         ];
     }
 
     /**
-     * @param callable(array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool}, Request): ?Response|null $before
+     * @param callable(array{pattern: string, handler: callable, permission: ?string, requiresAuth: bool, requiresReauth: bool}, Request): ?Response|null $before
      */
     public function dispatch(Request $request, ?callable $before = null): Response
     {

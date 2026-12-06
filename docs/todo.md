@@ -201,7 +201,7 @@ antes da detecção, o painel anunciava "modo clássico" enquanto rodava no modo
 Worker. A detecção passou a acontecer antes da criação da aplicação, e o
 diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
 
-- [ ] Implementar wizard `proxy`
+- [x] Implementar wizard `proxy`
 - [x] Implementar wizard `compose`
 - [ ] Implementar wizard `static_php`
 - [x] Implementar preset `php-frankenphp`
@@ -211,15 +211,15 @@ diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
 - [x] Criar rede `panel_internal_net`
 - [x] Gerar Docker Compose válido
 - [x] Validar nomes e imagens Docker
-- [ ] Gerar configuração de domínio
-- [ ] Suportar SSL automático
-- [ ] Detectar porta 80 ocupada
-- [ ] Detectar porta 443 ocupada
+- [x] Gerar configuração de domínio
+- [x] Suportar SSL automático
+- [x] Detectar porta 80 ocupada
+- [x] Detectar porta 443 ocupada
 - [x] Detectar portas de aplicação ocupadas
 - [x] Bloquear ativação em conflito
-- [ ] Preservar Caddy existente
-- [ ] Preservar proxy Nginx existente
-- [ ] Preservar certificados existentes
+- [x] Preservar Caddy existente
+- [x] Preservar proxy Nginx existente
+- [x] Preservar certificados existentes
 - [x] Implementar `EnvCipher`
 - [x] Implementar AES-256-GCM
 - [x] Armazenar chave fora do webroot
@@ -322,9 +322,97 @@ conseguia elevar o processo do painel, porque no systemd 252 várias proteções
 da unit ligam o bit `NoNewPrivileges` por conta própria — a unit documenta
 agora quais ficam desligadas e por quê.
 
-Ficam pendentes os wizards `proxy` e `static_php`, a configuração de domínio
-gerada (com a preservação do Caddy, do Nginx e dos certificados existentes) e
-o SSL automático.
+Ficam pendentes o wizard `static_php` e a validação na VPS real da emissão
+de certificado com um domínio de teste.
+
+### Proxy gerenciado
+
+A publicação de domínios acontece por um **proxy gerenciado**: uma instância
+própria do Caddy, com o próprio Caddyfile
+(`/etc/tinypanel/proxy/Caddyfile`), o próprio armazenamento de certificados
+(`/var/lib/tinypanel/proxy`) e a própria unidade de systemd
+(`tinypanel-proxy.service`). Ela roda como `panel-user`, com a capacidade
+`CAP_NET_BIND_SERVICE` — a única coisa de que precisa para abrir as portas 80
+e 443.
+
+O painel **não toca em nenhum serviço de host**. Um Caddy ou Nginx já
+instalado é detectado pelo wrapper (`proxy-status`) e nunca é lido, reescrito
+nem reiniciado; o painel escreve apenas no próprio arquivo, e a região entre
+os marcadores `# >>> tinypanel:sites >>>` e `# <<< tinypanel:sites <<<` é a
+única que ele reescreve a cada publicação — o que o administrador ajustar
+fora dela sobrevive.
+
+O wrapper ganhou dois subcomandos:
+
+- `proxy-status` — quem está com as portas 80 e 443 (`livre`, `gerenciado`,
+  `externo:<nome>:<pid>`) e se há proxy externo no host;
+- `proxy-reload` — valida o Caddyfile **antes** de recarregar (um arquivo
+  inválido derrubaria o proxy inteiro) e recarrega a unidade.
+
+A publicação é **bloqueada** quando a porta 80 ou 443 está ocupada por um
+processo que o painel não administra: o painel não disputa portas com serviços
+existentes, e a tela avisa qual processo está no caminho. A ordem das
+operações é o que garante que o proxy nunca fique com uma configuração que o
+painel não conseguiu aplicar: o arquivo novo é gravado, o proxy o carrega, e
+só então o domínio entra no banco — se a recarga falhar, o arquivo anterior
+volta e o banco continua como estava.
+
+O TLS tem três modos: **automático** (ACME, com renovação pelo próprio proxy),
+**certificado interno** (do proxy, para teste) e **sem TLS** (texto claro, na
+porta 80). O painel compara o registro `A`/`AAAA` do domínio com o IP público
+da VPS e avisa quando o nome ainda não aponta para cá — mas a emissão é do
+Caddy, que falha sozinho se o DNS não estiver propagado.
+
+A tela de **Domínios** traz o estado do proxy (proxy gerenciado, portas 80 e
+443, proxies externos no host), a lista dos sites publicados com o prazo do
+certificado, e o wizard de publicação em quatro etapas — domínio, destino
+(aplicação, painel ou endereço manual), TLS e revisão. O plano é recalculado
+no servidor a cada passo: o navegador nunca escreve no Caddyfile, e a
+publicação exige `exposure.manage`, CSRF e reautenticação como as demais
+mutações de exposição.
+
+Validado localmente: `tests/proxy.php` com **112 verificações e 0 falhas** (113 na
+VPS, a diferença é a checagem de permissão de arquivo, que só existe no Linux) —
+a validação do domínio e do plano, a geração do arquivo e a preservação do
+que está fora da região administrada, a leitura do estado do host, o
+bloqueio por porta ocupada, a volta do arquivo anterior quando o proxy recusa
+a configuração, a preservação do certificado na remoção, e o caminho completo
+pela tela e pela API, com 403 para o operador. `php -l` em todos os arquivos
+PHP e `bash -n` nos scripts.
+
+Validado na **VPS real** (Debian 12, FrankenPHP 1.14.1, PHP 8.6.0, Caddy
+2.11.9): as suítes somam **676 verificações e 0 falhas** (smoke 13, fase 2 70,
+fase 3 109, fase 4 119, fase 6 134, deploy 118, proxy 113). O proxy gerenciado
+sobe como `tinypanel-proxy.service`, com o Caddy do repositório oficial
+instalado ao lado e o serviço do pacote desligado. O caminho completo foi
+exercitado pela API do painel:
+
+- a publicação **sem reautenticação** devolve 403 com `reauth_required`, e o
+  navegador pede a senha antes de tentar de novo;
+- com a senha confirmada, o domínio é publicado, o Caddyfile é reescrito e o
+  proxy recarrega pela admin API (sem derrubar o painel, que roda em outro
+  processo);
+- o site publicado responde **HTTPS com HTTP/2** pelo proxy
+  (`{"status":"ok"}` em `/health`), com os cabeçalhos de segurança do painel
+  intactos;
+- o certificado interno é lido do armazenamento do Caddy e aparece na tela com
+  o prazo de validade;
+- no modo **ACME**, o Caddy tenta de verdade o HTTP-01 e o TLS-ALPN-01 contra
+  o Let's Encrypt — a emissão só termina quando o DNS aponta para a VPS, e o
+  plano avisa antes quando o nome resolve para outro IP;
+- com um processo estranho na porta 80, a publicação é **bloqueada** com o
+  nome e o PID do ocupante, e o domínio não é registrado.
+
+Bugs reais encontrados na VPS e corrigidos: a chave do repositório do Caddy
+precisa ficar em `/usr/share/keyrings` (o `apt` recusava com `NO_PUBKEY`); o
+`EnvironmentFile=` do systemd tem precedência sobre `Environment=`, e o proxy
+acabava gravando o autosave no armazenamento do painel — agora cada instância
+tem o seu; o armazenamento do proxy é `XDG_DATA_HOME/proxy`, o mesmo caminho
+que a unidade tem permissão de gravar; e o Caddy organiza os certificados por
+autoridade emissora (`certificates/<autoridade>/<domínio>/<domínio>.crt`).
+
+A emissão real de certificado com um domínio de teste continua pendente: ela
+exige um registro DNS apontando para a VPS.
 
 A tela de variáveis é a aba **Variáveis** do drill-down do servidor
 (`/host/variaveis`), com o contador `0/200` no cabeçalho. O HTML nunca traz o
@@ -426,34 +514,34 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 - [ ] Implementar wizard de cadastro de domínio com verificação de propagação em tempo real
 - [ ] Exibir aviso permanente de tráfego em texto claro no perfil IP
 - [ ] Substituir o badge de plano por badge de versão do painel e perfil do usuário
-- [ ] Detectar IP público por consulta externa, com fallback para o IP da requisição e interfaces locais
+- [x] Detectar IP público por consulta externa, com fallback para o IP da requisição e interfaces locais
 - [ ] Exibir a URL de acesso atual e o IP público na interface
 - [ ] Exibir aviso permanente de tráfego em texto claro
 - [ ] Oferecer ação rápida "restringir ao meu IP" via regra UFW de origem
 - [ ] Oferecer TLS por IP com certificado autoassinado e SAN de IP, como opt-in explícito
-- [ ] Validar formato de domínio (FQDN) e rejeitar duplicados
-- [ ] Normalizar domínio para lowercase e punycode
-- [ ] Resolver registros `A`/`AAAA` do domínio
-- [ ] Comparar o DNS resolvido com o IP público da VPS
+- [x] Validar formato de domínio (FQDN) e rejeitar duplicados
+- [x] Normalizar domínio para lowercase e punycode
+- [x] Resolver registros `A`/`AAAA` do domínio
+- [x] Comparar o DNS resolvido com o IP público da VPS
 - [ ] Exibir estado "aguardando propagação" com re-tentativa automática
-- [ ] Detectar conflito nas portas 80/443 e bloquear a emissão sem interromper serviços existentes
-- [ ] Gerar site block do domínio no arquivo Caddy gerenciado
-- [ ] Emitir certificado via ACME (HTTP-01/TLS-ALPN-01) pelo Caddy integrado
-- [ ] Exibir status do certificado (pendente, emitido, erro) e data de validade
+- [x] Detectar conflito nas portas 80/443 e bloquear a emissão sem interromper serviços existentes
+- [x] Gerar site block do domínio no arquivo Caddy gerenciado
+- [x] Emitir certificado via ACME (HTTP-01/TLS-ALPN-01) pelo proxy gerenciado
+- [x] Exibir status do certificado (pendente, emitido, erro) e data de validade
 - [ ] Permitir renovação manual do certificado
 - [ ] Alertar sobre certificado próximo do vencimento
-- [ ] Persistir domínio, finalidade, status e validade em `panel_domains`
+- [x] Persistir domínio, finalidade, status e validade em `panel_domains`
 - [ ] Persistir perfil de exposição e porta em `settings`
-- [ ] Auditar criação, remoção, renovação e falhas de emissão
-- [ ] Exigir permissão de `admin`, CSRF e reautenticação nas mutações de exposição
-- [ ] Implementar remoção de domínio que devolve o painel ao perfil IP sem derrubar o acesso
-- [ ] Preservar certificados existentes na remoção do domínio
-- [ ] Garantir que o painel nunca sobrescreve Caddy/Nginx de host
-- [ ] Detectar e reportar conflito com proxy existente
+- [x] Auditar criação, remoção, renovação e falhas de emissão
+- [x] Exigir permissão de `admin`, CSRF e reautenticação nas mutações de exposição
+- [x] Implementar remoção de domínio que devolve o painel ao perfil IP sem derrubar o acesso
+- [x] Preservar certificados existentes na remoção do domínio
+- [x] Garantir que o painel nunca sobrescreve Caddy/Nginx de host
+- [x] Detectar e reportar conflito com proxy existente
 - [ ] Criar verificador `bin/verify-phase11.php`
 - [ ] Testar acesso por IP em VPS Linux
 - [ ] Testar emissão real de certificado com domínio de teste em VPS Linux
-- [ ] Testar remoção de domínio e continuidade do acesso por IP
+- [x] Testar remoção de domínio e continuidade do acesso por IP
 
 ## Fase 12 — Segurança e hardening
 
