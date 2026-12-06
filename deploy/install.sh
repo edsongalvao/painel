@@ -355,6 +355,19 @@ download_frankenphp() {
     [[ "$expected" =~ ^[0-9a-f]{64}$ ]] \
         || die "checksum de ${asset} inválido; defina FRANKENPHP_SHA256_X86_64 ou FRANKENPHP_SHA256_AARCH64"
 
+    # O binário já instalado, com o checksum esperado, não precisa ser
+    # baixado de novo: a atualização é do código do painel, e o runtime
+    # continua igual.
+    if [[ -x "$FRANKENPHP_BINARY" ]]; then
+        local installed
+        installed="$(sha256sum "$FRANKENPHP_BINARY" 2>/dev/null | awk '{print $1}')"
+
+        if [[ "$installed" == "$expected" ]]; then
+            log "FrankenPHP ${FRANKENPHP_VERSION} já instalado com o checksum esperado"
+            return 0
+        fi
+    fi
+
     local temporary url
     temporary="$(mktemp)"
     url="https://github.com/php/frankenphp/releases/download/${FRANKENPHP_VERSION}/${asset}"
@@ -590,7 +603,13 @@ install_proxy_service() {
     systemctl enable tinypanel-proxy.service >/dev/null 2>&1 \
         || warn "não foi possível habilitar o proxy gerenciado"
 
-    if ! systemctl start tinypanel-proxy.service >/dev/null 2>&1; then
+    # Um serviço já em execução precisa ser reiniciado: o `start` de um
+    # serviço ativo não recarrega a configuração nova.
+    if systemctl is-active --quiet tinypanel-proxy.service; then
+        if ! systemctl restart tinypanel-proxy.service >/dev/null 2>&1; then
+            warn "não foi possível reiniciar o proxy gerenciado"
+        fi
+    elif ! systemctl start tinypanel-proxy.service >/dev/null 2>&1; then
         warn "o proxy gerenciado não subiu: as portas 80 e 443 podem estar ocupadas por outro serviço"
     fi
 }
@@ -703,7 +722,12 @@ main() {
     configure_firewall
 
     systemctl daemon-reload
-    systemctl enable --now tinypanel.service
+    systemctl enable tinypanel.service >/dev/null 2>&1 || true
+
+    # O serviço é reiniciado, e não apenas habilitado: sem o reinício, o
+    # painel continuaria servindo em memória o código antigo, e a
+    # atualização ficaria só no disco.
+    systemctl restart tinypanel.service
     wait_for_panel
 
     local public_ip local_addresses

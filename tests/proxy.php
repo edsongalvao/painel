@@ -523,6 +523,16 @@ $assert(
     $fails(static fn () => $service->publish($plan))
 );
 
+// A reexecução do instalador reescreve o arquivo do proxy a partir do que
+// o painel administrou: o domínio publicado precisa continuar no ar.
+$rewritten = new ManagedCaddyfile($fixture . '/proxy/Caddyfile', $fixture . '/proxy/storage', '127.0.0.1:2020');
+$rewritten->write($service->sites());
+
+$assert(
+    'reescrever o arquivo do proxy preserva o domínio publicado',
+    str_contains((string) file_get_contents($fixture . '/proxy/Caddyfile'), 'app.exemplo.com')
+);
+
 echo "\nAlerta de certificado perto do vencimento\n";
 
 // O OpenSSL do PHP precisa de um arquivo de configuração: em alguns hosts —
@@ -1302,6 +1312,19 @@ $installSource = (string) file_get_contents($panelDir . '/deploy/install.sh');
 
 $assert('o instalador instala o proxy gerenciado', str_contains($installSource, 'tinypanel-proxy.service'));
 $assert('o instalador aponta o proxy para o Caddyfile do painel', str_contains($installSource, 'proxy/Caddyfile'));
+
+// O caminho de atualização: reexecutar o instalador precisa recarregar o
+// código novo, e não só gravá-lo no disco.
+$assert('o instalador reinicia o serviço do painel', str_contains($installSource, 'systemctl restart tinypanel.service'));
+$assert('o instalador reinicia o proxy gerenciado', str_contains($installSource, 'systemctl restart tinypanel-proxy.service'));
+$assert('o instalador não deixa o painel só habilitado', !str_contains($installSource, 'systemctl enable --now tinypanel.service'));
+
+// O proxy:init não pode escrever uma lista vazia de sites: isso tiraria do
+// ar os domínios que o painel já publicou.
+$cliSource = (string) file_get_contents($panelDir . '/bin/panel-cli.php');
+
+$assert('o proxy:init não apaga os sites publicados', !str_contains($cliSource, '$caddyfile->write([])'));
+$assert('o proxy:init reescreve os sites do banco', str_contains($cliSource, 'proxyService()->sites()'));
 
 $serviceSource = (string) file_get_contents($panelDir . '/config/systemd/tinypanel-proxy.service');
 

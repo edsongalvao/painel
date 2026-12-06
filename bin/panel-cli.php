@@ -268,7 +268,11 @@ switch ($command) {
         );
 
         try {
-            $caddyfile->write([]);
+            // Os sites publicados são a fonte da verdade: o arquivo é
+            // reescrito com eles. Uma lista vazia tiraria do ar os domínios
+            // que o painel já publicou — e a reexecução do instalador é
+            // justamente o caminho de atualização de uma instalação viva.
+            $caddyfile->write($application->proxyService()->sites());
         } catch (\Throwable $exception) {
             $fail($exception->getMessage());
         }
