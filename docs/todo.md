@@ -411,8 +411,19 @@ tem o seu; o armazenamento do proxy é `XDG_DATA_HOME/proxy`, o mesmo caminho
 que a unidade tem permissão de gravar; e o Caddy organiza os certificados por
 autoridade emissora (`certificates/<autoridade>/<domínio>/<domínio>.crt`).
 
-A emissão real de certificado com um domínio de teste continua pendente: ela
-exige um registro DNS apontando para a VPS.
+A emissão real de certificado foi validada na VPS com um domínio de teste de
+resolução automática (`51-161-20-117.sslip.io`, que aponta para o IP público da
+VPS). O Caddy serviu o desafio **TLS-ALPN-01** aos nós de validação do Let's
+Encrypt, a autorização foi concluída e o certificado emitido: emissor
+`Let's Encrypt, CN = YE1`, cadeia `YE1 → Root YE → ISRG Root X2 → ISRG Root
+X1`, validade de 90 dias e renovação automática (o Caddy também consultou a
+informação de renovação por ARI). De fora da VPS, `https://<dominio>/health`
+respondeu 200 **validando a cadeia real** (sem `-k`), o redirecionamento
+HTTP→HTTPS devolveu 308 e a tela de login do painel abriu pelo domínio. O
+painel leu o certificado do armazenamento do proxy e mostrou o estado
+`emitido` com o prazo de validade. Depois do teste a entrada foi retirada: o
+certificado foi preservado em disco, o painel continuou acessível por IP e o
+proxy voltou a ficar sem portas ocupadas.
 
 A tela de variáveis é a aba **Variáveis** do drill-down do servidor
 (`/host/variaveis`), com o contador `0/200` no cabeçalho. O HTML nunca traz o
@@ -540,7 +551,7 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 - [x] Detectar e reportar conflito com proxy existente
 - [ ] Criar verificador `bin/verify-phase11.php`
 - [ ] Testar acesso por IP em VPS Linux
-- [ ] Testar emissão real de certificado com domínio de teste em VPS Linux
+- [x] Testar emissão real de certificado com domínio de teste em VPS Linux
 - [x] Testar remoção de domínio e continuidade do acesso por IP
 
 ## Fase 12 — Segurança e hardening
