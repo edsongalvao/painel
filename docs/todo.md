@@ -491,8 +491,12 @@ Validado na **VPS real**: a renovação foi exercitada em dois domínios. Com
 `tls internal` (`proxy-teste.local`), o certificado novo foi emitido pela CA
 local em ~3 s, o proxy reiniciou (PID novo) e o site continuou respondendo.
 Com o domínio real (`51-161-20-117.sslip.io`), o Let's Encrypt emitiu um
-certificado novo em ~6 s — hash diferente, validade `Mar 6 18:52:15 2027 GMT`
-— e `https://<dominio>/health` respondeu 200. O caminho de falha também foi
+certificado novo em ~6 s — hash diferente, validade `Mar 6 19:13:16 2027 GMT`
+— e `https://<dominio>/health` respondeu 200. O fluxo foi exercitado duas
+vezes no domínio real (20:11:44 e 19:50:42), com resultado idêntico: pedido
+202, conclusão `done` na segunda leitura do polling, proxy reiniciado (PID
+novo), site em 200 e auditoria com o par `proxy.certificate.renew.requested`
++ `proxy.certificate.renewed`. O caminho de falha também foi
 exercitado (espera de 0 s no emissor): o certificado anterior **voltou** com
 o mesmo hash, o estado ficou `failed` com o motivo, o proxy continuou no ar e
 não sobrou resíduo do backup. As recusas do wrapper também foram
