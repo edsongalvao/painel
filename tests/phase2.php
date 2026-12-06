@@ -157,7 +157,7 @@ $assert('chaves estrangeiras ativas', (int) $fileDatabase->fetchValue('PRAGMA fo
 $database = Database::inMemory();
 $application = Application::createWithDatabase($panelDir, $database);
 
-$assert('esquema na versão 3', $database->schemaVersion() === 3, 'versão ' . $database->schemaVersion());
+$assert('esquema na versão 4', $database->schemaVersion() === 4, 'versão ' . $database->schemaVersion());
 
 $tables = array_map(
     static fn (array $row): string => (string) $row['name'],

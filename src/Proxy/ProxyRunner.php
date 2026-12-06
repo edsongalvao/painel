@@ -27,4 +27,15 @@ interface ProxyRunner
      * @return array{status: int, stdout: string, stderr: string}
      */
     public function reload(): array;
+
+    /**
+     * Pede a renovação do certificado de um domínio publicado.
+     *
+     * O pedido é agendado, não executado: a renovação reinicia o proxy
+     * gerenciado, e o reinício derrubaria a requisição que o disparou. O
+     * resultado chega depois, pelo arquivo de estado do host.
+     *
+     * @return array{status: int, stdout: string, stderr: string}
+     */
+    public function renew(string $domain): array;
 }

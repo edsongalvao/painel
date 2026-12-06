@@ -189,6 +189,7 @@ final class View
                     </header>
 
                     <main class="tp-content">
+                        <div data-page-notice hidden role="status" aria-live="polite"></div>
                         {$content}
                     </main>
                 </div>

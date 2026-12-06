@@ -394,8 +394,8 @@ pela tela e pela API, com 403 para o operador. `php -l` em todos os arquivos
 PHP e `bash -n` nos scripts.
 
 Validado na **VPS real** (Debian 12, FrankenPHP 1.14.1, PHP 8.6.0, Caddy
-2.11.9): as suítes somam **676 verificações e 0 falhas** (smoke 13, fase 2 70,
-fase 3 109, fase 4 119, fase 6 134, deploy 118, proxy 113). O proxy gerenciado
+2.11.9): as suítes somam **754 verificações e 0 falhas** (smoke 13, fase 2 70,
+fase 3 110, fase 4 119, fase 6 134, deploy 118, proxy 190). O proxy gerenciado
 sobe como `tinypanel-proxy.service`, com o Caddy do repositório oficial
 instalado ao lado e o serviço do pacote desligado. O caminho completo foi
 exercitado pela API do painel:
@@ -437,6 +437,68 @@ painel leu o certificado do armazenamento do proxy e mostrou o estado
 `emitido` com o prazo de validade. Depois do teste a entrada foi retirada: o
 certificado foi preservado em disco, o painel continuou acessível por IP e o
 proxy voltou a ficar sem portas ocupadas.
+
+### Alerta de vencimento e renovação manual
+
+O bloco de domínios avisa quando o certificado está perto de vencer: dentro
+de **30 dias** o aviso é âmbar, dentro de **7 dias** (ou já vencido) é
+vermelho, e o texto diz quantos dias faltam. O proxy renova sozinho — o
+aviso existe para que a renovação automática não passe despercebida quando
+ela para de acontecer, por exemplo quando o DNS do domínio deixa de apontar
+para a VPS. O certificado **interno** do proxy fica fora do aviso: ele vive
+poucas horas e é reemitido a cada reinício, então um alarme sobre ele seria
+ruído em cima de um alarme verdadeiro.
+
+A renovação manual fica na coluna `Renovar` da tabela de domínios. Ela
+exige `exposure.manage`, CSRF e reautenticação por senha, como a publicação:
+é uma emissão de certificado para o domínio do painel (RF-16).
+
+A renovação **não** acontece dentro da requisição. O motivo é concreto: ela
+reinicia o proxy gerenciado, e o reinício derruba a conexão de quem está
+acessando o painel pelo domínio publicado — a requisição que disparou a
+renovação morreria no meio, e o administrador veria um erro mesmo com a
+renovação feita. Então:
+
+1. `POST /api/proxy/renew` devolve **202** e agenda o trabalho: o wrapper
+   grava o estado (`running`) e dispara um processo em segundo plano, que
+   sai do processo do painel e não segura o pipe da requisição.
+2. O processo em segundo plano guarda o certificado atual, reinicia o proxy
+   gerenciado e espera o emissor. Quando o certificado novo chega — e é
+   **outro** certificado, não o mesmo arquivo recriado — o anterior é
+   descartado. Se a emissão não vier, o anterior **volta** e o proxy é
+   reiniciado de novo.
+3. O painel lê o resultado do arquivo de estado
+   (`<armazenamento>/state/renew-<domínio>.state`), fecha a renovação no
+   banco (`proxy_renewals`) e escreve a auditoria **uma única vez**
+   (`proxy.certificate.renewed` ou `proxy.certificate.failed`).
+4. O navegador acompanha por `GET /api/proxy/renewal` a cada 3 s, tolera a
+   queda de rede do reinício e recarrega a página quando o certificado novo
+   entra.
+
+Dois pedidos de renovação do mesmo domínio não correm ao mesmo tempo: o
+painel recusa o segundo, e o wrapper ainda toma um `flock` para que duas
+renovações nunca disputem o mesmo backup.
+
+Validado localmente: `tests/proxy.php` com **189 verificações e 0 falhas**
+(190 na VPS, a diferença é a checagem de permissão de arquivo, que só existe
+no Linux) — os limites do alerta (30 dias, 7 dias, certificado vencido), o
+certificado interno do proxy fora do alerta, o recuo da renovação, a segunda
+renovação recusada, o estado lido do host, o evento de conclusão, o aviso
+renderizado na tela e o caminho pela API (202, `reauth_required`, auditoria
+do pedido e da conclusão).
+
+Validado na **VPS real**: a renovação foi exercitada em dois domínios. Com
+`tls internal` (`proxy-teste.local`), o certificado novo foi emitido pela CA
+local em ~3 s, o proxy reiniciou (PID novo) e o site continuou respondendo.
+Com o domínio real (`51-161-20-117.sslip.io`), o Let's Encrypt emitiu um
+certificado novo em ~6 s — hash diferente, validade `Mar 6 18:52:15 2027 GMT`
+— e `https://<dominio>/health` respondeu 200. O caminho de falha também foi
+exercitado (espera de 0 s no emissor): o certificado anterior **voltou** com
+o mesmo hash, o estado ficou `failed` com o motivo, o proxy continuou no ar e
+não sobrou resíduo do backup. As recusas do wrapper também foram
+conferidas: domínio inválido, domínio não publicado e renovação em
+andamento. As suítes na VPS somam **754 verificações e 0 falhas** (smoke 13,
+fase 2 70, fase 3 110, fase 4 119, fase 6 134, deploy 118, proxy 190).
 
 A tela de variáveis é a aba **Variáveis** do drill-down do servidor
 (`/host/variaveis`), com o contador `0/200` no cabeçalho. O HTML nunca traz o
@@ -552,8 +614,8 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 - [x] Gerar site block do domínio no arquivo Caddy gerenciado
 - [x] Emitir certificado via ACME (HTTP-01/TLS-ALPN-01) pelo proxy gerenciado
 - [x] Exibir status do certificado (pendente, emitido, erro) e data de validade
-- [ ] Permitir renovação manual do certificado
-- [ ] Alertar sobre certificado próximo do vencimento
+- [x] Permitir renovação manual do certificado
+- [x] Alertar sobre certificado próximo do vencimento
 - [x] Persistir domínio, finalidade, status e validade em `panel_domains`
 - [ ] Persistir perfil de exposição e porta em `settings`
 - [x] Auditar criação, remoção, renovação e falhas de emissão
@@ -566,6 +628,7 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 - [ ] Testar acesso por IP em VPS Linux
 - [x] Testar emissão real de certificado com domínio de teste em VPS Linux
 - [x] Testar remoção de domínio e continuidade do acesso por IP
+- [x] Testar renovação manual real em VPS Linux (CA interna e ACME)
 
 ## Fase 12 — Segurança e hardening
 

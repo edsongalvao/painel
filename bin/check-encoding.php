@@ -14,9 +14,14 @@ $panelDir = dirname(__DIR__);
 $files = [
     'src/System/Application.php',
     'src/Http/Pages.php',
+    'src/Http/View.php',
     'src/Database/Migrator.php',
     'src/System/Config.php',
     'src/Proxy/ProxyService.php',
+    'src/Proxy/ProxyRunner.php',
+    'src/Proxy/ProxyWrapper.php',
+    'src/Proxy/RenewalState.php',
+    'src/Proxy/RenewalStore.php',
     'src/Proxy/ManagedCaddyfile.php',
     'src/Proxy/DnsSource.php',
     'src/Proxy/PublicIpSource.php',
@@ -24,8 +29,12 @@ $files = [
     'bin/panel-wrapper.sh',
     'bin/panel-cli.php',
     'deploy/install.sh',
+    'build/app.js',
     'public/assets/app.js',
     'config/systemd/tinypanel-proxy.service',
+    'docs/todo.md',
+    'docs/plan.md',
+    'docs/ui-reference.md',
 ];
 
 $failures = 0;

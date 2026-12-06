@@ -39,6 +39,7 @@ use Panel\Proxy\ProxyService;
 use Panel\Proxy\ProxySite;
 use Panel\Proxy\PublicIp;
 use Panel\Proxy\PublicIpSource;
+use Panel\Proxy\RenewalStore;
 use Panel\Security\GateService;
 use Panel\System\Application;
 
@@ -59,8 +60,17 @@ final class ProxyFakeRunner implements ProxyRunner
 
     public string $reloadStderr = '';
 
+    public int $renewStatus = 0;
+
+    public string $renewStdout = '';
+
+    public string $renewStderr = '';
+
     /** @var list<string> */
     public array $reloads = [];
+
+    /** @var list<string> */
+    public array $renewals = [];
 
     public function __construct(?HostState $state = null)
     {
@@ -80,6 +90,17 @@ final class ProxyFakeRunner implements ProxyRunner
             'status' => $this->reloadStatus,
             'stdout' => $this->reloadStdout,
             'stderr' => $this->reloadStderr,
+        ];
+    }
+
+    public function renew(string $domain): array
+    {
+        $this->renewals[] = $domain;
+
+        return [
+            'status' => $this->renewStatus,
+            'stdout' => $this->renewStdout,
+            'stderr' => $this->renewStderr,
         ];
     }
 }
@@ -140,12 +161,20 @@ final class ProxyTestClient
     {
     }
 
-    public function get(string $path): Response
+    public function get(string $path, array $query = []): Response
     {
+        // O navegador separa a consulta do caminho; o teste pode escrever
+        // os dois juntos.
+        if (str_contains($path, '?')) {
+            [$path, $raw] = explode('?', $path, 2);
+            parse_str($raw, $parsed);
+            $query = array_merge($parsed, $query);
+        }
+
         return $this->send(Request::fromArray(
             'GET',
             $path,
-            [],
+            $query,
             ['cookie' => $this->cookieHeader()],
             ''
         ));
@@ -445,7 +474,8 @@ $service = new ProxyService(
     new CertificateReader($caddyfile),
     $dns,
     new ProxyFakeIp(),
-    8080
+    8080,
+    new RenewalStore($fixture . '/proxy/storage')
 );
 
 $database->execute(
@@ -492,6 +522,272 @@ $assert(
     'publicar o mesmo domínio de novo é recusado',
     $fails(static fn () => $service->publish($plan))
 );
+
+echo "\nAlerta de certificado perto do vencimento\n";
+
+// O OpenSSL do PHP precisa de um arquivo de configuração: em alguns hosts —
+// o Windows de desenvolvimento, por exemplo — ele não encontra nenhum e a
+// assinatura do certificado falha. O teste escreve um mínimo no diretório
+// temporário e o informa nas três chamadas.
+$opensslConfig = $fixture . '/openssl.cnf';
+
+file_put_contents($opensslConfig, implode("\n", [
+    '[ req ]',
+    'default_bits = 2048',
+    'distinguished_name = req_distinguished_name',
+    'prompt = no',
+    '',
+    '[ req_distinguished_name ]',
+    'CN = certificado.de.teste',
+    '',
+]));
+
+/**
+ * Um certificado autoassinado, com um prazo controlado.
+ */
+$makeCertificate = static function (string $commonName, int $days) use ($opensslConfig): string {
+    $key = openssl_pkey_new([
+        'private_key_bits' => 2048,
+        'private_key_type' => OPENSSL_KEYTYPE_RSA,
+        'config' => $opensslConfig,
+    ]);
+
+    if ($key === false) {
+        throw new RuntimeException('não foi possível criar a chave do certificado de teste');
+    }
+
+    $csr = openssl_csr_new(
+        ['commonName' => $commonName],
+        $key,
+        ['config' => $opensslConfig]
+    );
+
+    if ($csr === false) {
+        throw new RuntimeException('não foi possível pedir o certificado de teste');
+    }
+
+    $certificate = openssl_csr_sign($csr, null, $key, $days, ['config' => $opensslConfig]);
+
+    if ($certificate === false) {
+        throw new RuntimeException('não foi possível assinar o certificado de teste');
+    }
+
+    $pem = '';
+
+    if (!openssl_x509_export($certificate, $pem)) {
+        throw new RuntimeException('não foi possível exportar o certificado de teste');
+    }
+
+    return $pem;
+};
+
+// Um certificado que vence em 5 dias: o painel precisa avisar que a
+// renovação automática parou de acontecer.
+$expiringDirectory = $fixture
+    . '/proxy/storage/certificates/acme-v02.api.letsencrypt.org-directory/perto.exemplo.com';
+
+@mkdir($expiringDirectory, 0750, true);
+file_put_contents(
+    $expiringDirectory . '/perto.exemplo.com.crt',
+    $makeCertificate('perto.exemplo.com', 5)
+);
+
+$expiringPlan = $service->plan(['domain' => 'perto.exemplo.com', 'target' => 'panel']);
+$service->publish($expiringPlan);
+
+$status = $service->status();
+$expiring = $status['expiring'] ?? [];
+
+$assert('o certificado perto do vencimento é listado', count($expiring) === 1, (string) count($expiring));
+$assert('o alerta traz o domínio', ($expiring[0]['domain'] ?? '') === 'perto.exemplo.com');
+$assert('o alerta traz os dias restantes', ($expiring[0]['days'] ?? 0) <= 5 && ($expiring[0]['days'] ?? 0) >= 4);
+$assert('o certificado perto do vencimento é crítico', ($expiring[0]['severity'] ?? '') === 'danger');
+
+$assert(
+    'um certificado distante não entra no alerta',
+    !in_array('app.exemplo.com', array_column($expiring, 'domain'), true)
+);
+
+// Os limites do alerta: dentro de 30 dias avisa, dentro de 7 dias é crítico,
+// e um certificado já vencido é o pior caso.
+$alerts = $service->expiringCertificates([
+    [
+        'domain' => 'vence.em.breve.com',
+        'target' => 'app',
+        'certificate' => ['expiresIn' => 20 * 86400, 'expiresAt' => '2026-01-21 00:00:00', 'issuer' => 'teste'],
+    ],
+    [
+        'domain' => 'vence.em.breve.com',
+        'target' => 'app',
+        'certificate' => ['expiresIn' => 3 * 86400, 'expiresAt' => '2026-01-04 00:00:00', 'issuer' => 'teste'],
+    ],
+    [
+        'domain' => 'ja.venceu.com',
+        'target' => 'app',
+        'certificate' => ['expiresIn' => -2 * 86400, 'expiresAt' => '2025-12-30 00:00:00', 'issuer' => 'teste'],
+    ],
+    [
+        'domain' => 'longe.com',
+        'target' => 'app',
+        'certificate' => ['expiresIn' => 90 * 86400, 'expiresAt' => '2026-06-20 00:00:00', 'issuer' => 'teste'],
+    ],
+    [
+        'domain' => 'sem.certificado.com',
+        'target' => 'app',
+        'certificate' => null,
+    ],
+]);
+
+$assert('os certificados dentro do prazo são listados', count($alerts) === 3, (string) count($alerts));
+$assert('um certificado com 20 dias é um aviso', ($alerts[0]['severity'] ?? '') === 'warning', json_encode($alerts[0] ?? null));
+$assert('um certificado com 3 dias é crítico', ($alerts[1]['severity'] ?? '') === 'danger', json_encode($alerts[1] ?? null));
+$assert('um certificado vencido é crítico', ($alerts[2]['severity'] ?? '') === 'danger', json_encode($alerts[2] ?? null));
+$assert('um certificado vencido tem dias negativos', ($alerts[2]['days'] ?? 0) < 0, json_encode($alerts[2] ?? null));
+
+$assert(
+    'um site sem certificado não entra no alerta',
+    !in_array('sem.certificado.com', array_column($alerts, 'domain'), true)
+);
+
+// O certificado interno do proxy vive poucas horas e é reemitido a cada
+// reinício: ele não está vencendo, e o alerta sobre ele seria ruído.
+$internalAlerts = $service->expiringCertificates([
+    [
+        'domain' => 'interno.exemplo.com',
+        'target' => 'app',
+        'ssl_mode' => 'internal',
+        'certificate' => ['expiresIn' => 38145, 'expiresAt' => '2026-12-07 06:23:43', 'issuer' => 'Caddy Local Authority'],
+    ],
+]);
+
+$assert('o certificado interno do proxy não gera alerta', $internalAlerts === [], (string) json_encode($internalAlerts));
+
+echo "\nRenovação manual do certificado\n";
+
+// Quem pediu a renovação fica registrado: a auditoria da conclusão é
+// escrita em nome de quem disparou.
+$database->execute(
+    'INSERT INTO users (email, name, password_hash, role, created_at, updated_at)
+     VALUES (:email, :name, :password_hash, :role, :created_at, :updated_at)',
+    [
+        'email' => 'renovacao@proxy.test',
+        'name' => 'Renovação',
+        'password_hash' => 'nao-e-uma-senha-real',
+        'role' => GateService::ROLE_ADMIN,
+        'created_at' => gmdate('Y-m-d H:i:s'),
+        'updated_at' => gmdate('Y-m-d H:i:s'),
+    ]
+);
+
+$renewalUser = $database->fetchOne('SELECT id FROM users WHERE email = ?', ['renovacao@proxy.test']);
+$renewalUserId = (int) ($renewalUser['id'] ?? 0);
+
+$renewal = $service->renew('perto.exemplo.com', $renewalUserId, '203.0.113.10');
+
+$assert('a renovação devolve o domínio', ($renewal['domain'] ?? '') === 'perto.exemplo.com');
+$assert('a renovação começa em andamento', ($renewal['status'] ?? '') === 'running');
+$assert('a renovação foi pedida ao proxy', $runner->renewals === ['perto.exemplo.com'], (string) json_encode($runner->renewals));
+
+$renewalRow = $database->fetchOne(
+    'SELECT * FROM proxy_renewals WHERE domain = ? ORDER BY id DESC',
+    ['perto.exemplo.com']
+);
+
+$assert('a renovação foi registrada', $renewalRow !== null);
+$assert('a renovação começa em andamento', ($renewalRow['status'] ?? '') === 'running');
+$assert('a renovação guarda quem pediu', (int) ($renewalRow['requested_by'] ?? 0) === $renewalUserId);
+$assert('a renovação guarda o IP de quem pediu', ($renewalRow['ip_address'] ?? '') === '203.0.113.10');
+
+$assert(
+    'uma segunda renovação do mesmo domínio é recusada',
+    $fails(static fn () => $service->renew('perto.exemplo.com'))
+);
+
+$assert(
+    'renovar um domínio que não está publicado é recusado',
+    $fails(static fn () => $service->renew('nao.existe.com'))
+);
+
+// Sem o arquivo de estado do host, a renovação continua em andamento: o
+// processo em segundo plano pode ainda estar escrevendo.
+$assert('a renovação em andamento não é fechada', $service->reconcileRenewals() === []);
+
+// O host devolve o resultado: o arquivo de estado é o que o wrapper escreve.
+$stateDirectory = $fixture . '/proxy/storage/state';
+
+@mkdir($stateDirectory, 0750, true);
+file_put_contents($stateDirectory . '/renew-perto.exemplo.com.state', implode("\n", [
+    'domain=perto.exemplo.com',
+    'status=done',
+    'started_at=2026-01-01 10:00:00',
+    'finished_at=2026-01-01 10:00:04',
+    'expires_at=Mar  6 12:00:00 2027 GMT',
+    'message=',
+]));
+
+$events = $service->reconcileRenewals();
+
+$assert('a renovação terminada vira evento', count($events) === 1, (string) count($events));
+$assert('o evento é de sucesso', ($events[0]['status'] ?? '') === 'done', json_encode($events[0] ?? null));
+$assert('o evento guarda o domínio', ($events[0]['domain'] ?? '') === 'perto.exemplo.com');
+$assert('o evento guarda quem pediu', ($events[0]['user_id'] ?? null) === $renewalUserId);
+$assert('o evento guarda o prazo novo', ($events[0]['expires_at'] ?? '') === 'Mar  6 12:00:00 2027 GMT');
+
+$closed = $database->fetchOne(
+    'SELECT * FROM proxy_renewals WHERE domain = ? ORDER BY id DESC',
+    ['perto.exemplo.com']
+);
+
+$assert('a renovação foi fechada no banco', ($closed['status'] ?? '') === 'done');
+
+$assert('uma renovação já fechada não é auditada de novo', $service->reconcileRenewals() === []);
+
+// A renovação que o host recusou.
+file_put_contents($stateDirectory . '/renew-perto.exemplo.com.state', implode("\n", [
+    'domain=perto.exemplo.com',
+    'status=failed',
+    'started_at=2026-01-01 11:00:00',
+    'finished_at=2026-01-01 11:02:00',
+    'expires_at=',
+    'message=o emissor não renovou o certificado',
+]));
+
+$service->renew('perto.exemplo.com', $renewalUserId, '203.0.113.10');
+
+$failedEvents = $service->reconcileRenewals();
+
+$assert('a renovação recusada vira evento', count($failedEvents) === 1, (string) count($failedEvents));
+$assert('o evento é de falha', ($failedEvents[0]['status'] ?? '') === 'failed');
+$assert('o evento guarda o motivo', ($failedEvents[0]['message'] ?? '') === 'o emissor não renovou o certificado');
+
+// O wrapper recusou o pedido: a renovação não chega nem a ser registrada.
+$refusingRunner = new ProxyFakeRunner();
+$refusingRunner->renewStatus = 1;
+$refusingRunner->renewStderr = 'o certificado não foi renovado';
+
+$refusingService = new ProxyService(
+    $database,
+    $caddyfile,
+    $refusingRunner,
+    new CertificateReader($caddyfile),
+    $dns,
+    new ProxyFakeIp(),
+    8080,
+    new RenewalStore($fixture . '/proxy/storage')
+);
+
+$assert(
+    'a renovação que o wrapper recusa é recusada',
+    $fails(static fn () => $refusingService->renew('perto.exemplo.com'))
+);
+
+$refused = $database->fetchOne(
+    'SELECT * FROM proxy_renewals WHERE domain = ? ORDER BY id DESC',
+    ['perto.exemplo.com']
+);
+
+$assert('a renovação recusada fica marcada como falha', ($refused['status'] ?? '') === 'failed');
+$assert('a renovação recusada guarda o motivo', str_contains((string) ($refused['message'] ?? ''), 'não foi renovado'));
 
 echo "\nPorta ocupada bloqueia a publicação\n";
 
@@ -639,7 +935,8 @@ $apiService = new ProxyService(
     new CertificateReader($apiCaddyfile),
     $dns,
     new ProxyFakeIp(),
-    8080
+    8080,
+    new RenewalStore($fixture . '/proxy/storage')
 );
 
 // A aplicação que o wizard pode publicar.
@@ -814,6 +1111,135 @@ $assert('o estado responde 200', $status->status() === 200, 'status ' . $status-
 $assert('o estado traz o proxy gerenciado', str_contains($status->body(), 'managed'));
 $assert('o estado traz os sites', str_contains($status->body(), 'app.exemplo.com'));
 
+// Um certificado perto do vencimento vira aviso na tela, e a renovação
+// manual fica disponível na linha do domínio.
+$shortDirectory = $fixture
+    . '/proxy/storage/certificates/acme-v02.api.letsencrypt.org-directory/app.exemplo.com';
+
+@mkdir($shortDirectory, 0750, true);
+file_put_contents($shortDirectory . '/app.exemplo.com.crt', $makeCertificate('app.exemplo.com', 5));
+
+$screenWithWarning = $client->get('/domains');
+
+$assert(
+    'a tela avisa sobre o certificado perto do vencimento',
+    str_contains($screenWithWarning->body(), 'vence em 5 dias')
+);
+$assert(
+    'a tela oferece renovar o certificado do domínio',
+    str_contains($screenWithWarning->body(), 'data-proxy-renew="app.exemplo.com"')
+);
+$assert('a tela tem o aviso no nível da página', str_contains($screenWithWarning->body(), 'data-page-notice'));
+
+// A renovação manual: o pedido termina na hora, e o resultado chega depois.
+$renewResponse = $client->post('/api/proxy/renew', [
+    '_token' => $csrf,
+    'domain' => 'app.exemplo.com',
+]);
+
+$assert('a renovação responde 202', $renewResponse->status() === 202, 'status ' . $renewResponse->status());
+$assert('a renovação é aceita', str_contains($renewResponse->body(), 'accepted'));
+$assert('a renovação foi pedida ao proxy', in_array('app.exemplo.com', $apiRunner->renewals, true));
+
+$renewalRow = $apiDatabase->fetchOne(
+    'SELECT * FROM proxy_renewals WHERE domain = ? ORDER BY id DESC',
+    ['app.exemplo.com']
+);
+
+$assert('a renovação foi registrada', $renewalRow !== null);
+$assert('a renovação começa em andamento', ($renewalRow['status'] ?? '') === 'running');
+
+$renewAudit = $apiDatabase->fetchOne(
+    'SELECT * FROM audit_logs WHERE action = ? ORDER BY id DESC',
+    ['proxy.certificate.renew.requested']
+);
+
+$assert('o pedido de renovação foi auditado', $renewAudit !== null);
+$assert('a auditoria guarda o domínio', ($renewAudit['target'] ?? '') === 'app.exemplo.com');
+
+// Enquanto a renovação corre, a linha do domínio mostra que ela está em
+// andamento — e não o botão, que poderia ser acionado de novo.
+$screenWhileRunning = $client->get('/domains');
+
+$assert('a tela mostra a renovação em andamento', str_contains($screenWhileRunning->body(), 'Renovando…'));
+
+$renewalState = $client->get('/api/proxy/renewal?domain=app.exemplo.com');
+
+$assert('o estado da renovação responde 200', $renewalState->status() === 200, 'status ' . $renewalState->status());
+$assert('o estado da renovação está em andamento', str_contains($renewalState->body(), 'running'));
+
+$secondRenew = $client->post('/api/proxy/renew', [
+    '_token' => $csrf,
+    'domain' => 'app.exemplo.com',
+]);
+
+$assert('a segunda renovação é recusada', $secondRenew->status() === 422, 'status ' . $secondRenew->status());
+
+// O host devolve o resultado da renovação: o arquivo de estado é o que o
+// wrapper escreve quando o processo em segundo plano termina.
+@mkdir($fixture . '/proxy/storage/state', 0750, true);
+file_put_contents($fixture . '/proxy/storage/state/renew-app.exemplo.com.state', implode("\n", [
+    'domain=app.exemplo.com',
+    'status=done',
+    'started_at=2026-01-01 10:00:00',
+    'finished_at=2026-01-01 10:00:04',
+    'expires_at=Mar  6 12:00:00 2027 GMT',
+    'message=',
+]));
+
+$finishedRenewal = $client->get('/api/proxy/renewal?domain=app.exemplo.com');
+
+$assert('a renovação concluída é lida', str_contains($finishedRenewal->body(), 'done'));
+
+$renewedAudit = $apiDatabase->fetchOne(
+    'SELECT * FROM audit_logs WHERE action = ? ORDER BY id DESC',
+    ['proxy.certificate.renewed']
+);
+
+$assert('a conclusão da renovação foi auditada', $renewedAudit !== null);
+$assert('a auditoria da conclusão guarda o domínio', ($renewedAudit['target'] ?? '') === 'app.exemplo.com');
+
+$renewedRow = $apiDatabase->fetchOne(
+    'SELECT * FROM proxy_renewals WHERE domain = ? ORDER BY id DESC',
+    ['app.exemplo.com']
+);
+
+$assert('a renovação foi fechada no banco', ($renewedRow['status'] ?? '') === 'done');
+
+// Uma segunda renovação, que o host recusa: a linha mais recente passa a
+// ser a que falhou, e é ela que a tela precisa mostrar.
+$secondRenewRequest = $client->post('/api/proxy/renew', [
+    '_token' => $csrf,
+    'domain' => 'app.exemplo.com',
+]);
+
+$assert('a segunda renovação é aceita', $secondRenewRequest->status() === 202, 'status ' . $secondRenewRequest->status());
+
+file_put_contents($fixture . '/proxy/storage/state/renew-app.exemplo.com.state', implode("\n", [
+    'domain=app.exemplo.com',
+    'status=failed',
+    'started_at=2026-01-01 12:00:00',
+    'finished_at=2026-01-01 12:02:00',
+    'expires_at=',
+    'message=o emissor não renovou o certificado',
+]));
+
+$failedRenewal = $client->get('/api/proxy/renewal?domain=app.exemplo.com');
+
+$assert('a renovação recusada é lida', str_contains($failedRenewal->body(), 'failed'));
+
+$failedAudit = $apiDatabase->fetchOne(
+    'SELECT * FROM audit_logs WHERE action = ? ORDER BY id DESC',
+    ['proxy.certificate.failed']
+);
+
+$assert('a falha da renovação foi auditada', $failedAudit !== null);
+
+// A tela mostra a renovação mais recente, e não a anterior.
+$screenAfterFailure = $client->get('/domains');
+
+$assert('a tela mostra a falha da renovação', str_contains($screenAfterFailure->body(), 'Falhou'));
+
 $removeResponse = $client->post('/api/proxy/remove', [
     '_token' => $csrf,
     'domain' => 'app.exemplo.com',
@@ -884,11 +1310,15 @@ $assert('o proxy gerenciado não reinicia o serviço do painel', !str_contains($
 
 echo "\nEsquema do banco\n";
 
-$assert('a migração 3 foi aplicada', $database->schemaVersion() === 3, 'versão ' . $database->schemaVersion());
+$assert('a migração 4 foi aplicada', $database->schemaVersion() === 4, 'versão ' . $database->schemaVersion());
 
 $tables = $database->fetchAll("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'proxy_sites'");
 
 $assert('a tabela proxy_sites existe', count($tables) === 1);
+
+$renewalTables = $database->fetchAll("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'proxy_renewals'");
+
+$assert('a tabela proxy_renewals existe', count($renewalTables) === 1);
 
 echo "\n";
 

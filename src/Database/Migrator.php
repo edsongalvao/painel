@@ -179,6 +179,32 @@ final class Migrator
             SQL,
             'CREATE INDEX IF NOT EXISTS idx_proxy_sites_status ON proxy_sites (status)',
         ],
+        4 => [
+            // As renovações de certificado.
+            //
+            // A renovação roda em segundo plano, no host: o pedido do
+            // navegador termina na hora e o resultado chega depois. Esta
+            // tabela é a memória do painel sobre esse processo — ela diz o que
+            // foi pedido, por quem, e se já terminou. É ela que garante que a
+            // auditoria da conclusão seja escrita uma única vez.
+            <<<'SQL'
+            CREATE TABLE IF NOT EXISTS proxy_renewals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'running',
+                requested_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                ip_address TEXT,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                expires_at TEXT,
+                message TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            SQL,
+            'CREATE INDEX IF NOT EXISTS idx_proxy_renewals_domain ON proxy_renewals (domain)',
+            'CREATE INDEX IF NOT EXISTS idx_proxy_renewals_status ON proxy_renewals (status)',
+        ],
     ];
 
     public function __construct(private readonly Database $database)

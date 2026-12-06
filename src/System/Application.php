@@ -28,6 +28,8 @@ use Panel\Proxy\ProxyService;
 use Panel\Proxy\ProxySite;
 use Panel\Proxy\ProxyWrapper;
 use Panel\Proxy\PublicIpResolver;
+use Panel\Proxy\RenewalState;
+use Panel\Proxy\RenewalStore;
 use Panel\Security\Csrf;
 use Panel\Security\GateService;
 use Panel\Security\Reauth;
@@ -369,6 +371,7 @@ final class Application
             new DnsResolver(),
             new PublicIpResolver(),
             $this->config->port,
+            new RenewalStore($this->config->proxyStorageRoot()),
         );
     }
 
@@ -569,7 +572,9 @@ final class Application
         $this->router->post('/api/proxy/plan', fn (Request $request): Response => $this->planProxy($request), GateService::PERMISSION_EXPOSURE_MANAGE);
         $this->router->post('/api/proxy/publish', fn (Request $request): Response => $this->publishProxy($request), GateService::PERMISSION_EXPOSURE_MANAGE, true, true);
         $this->router->post('/api/proxy/remove', fn (Request $request): Response => $this->removeProxy($request), GateService::PERMISSION_EXPOSURE_MANAGE, true, true);
+        $this->router->post('/api/proxy/renew', fn (Request $request): Response => $this->renewProxy($request), GateService::PERMISSION_EXPOSURE_MANAGE, true, true);
         $this->router->get('/api/proxy/status', fn (): Response => Response::json($this->proxyStatusPayload()), GateService::PERMISSION_EXPOSURE_MANAGE);
+        $this->router->get('/api/proxy/renewal', fn (Request $request): Response => $this->renewalStatus($request), GateService::PERMISSION_EXPOSURE_MANAGE);
 
         $this->router->get(
             '/api/metrics',
@@ -778,6 +783,11 @@ final class Application
     private function renderDomains(): Response
     {
         $proxy = $this->proxyService();
+
+        // Uma renovação pode ter terminado desde a última visita: é aqui que
+        // a conclusão é conferida e registrada na auditoria.
+        $this->auditRenewals($proxy->reconcileRenewals());
+
         $status = $proxy->status();
         $publicIp = $proxy->publicIp();
 
@@ -1540,13 +1550,134 @@ final class Application
     }
 
     /**
+     * Agenda a renovação do certificado de um domínio publicado.
+     *
+     * A renovação exige a mesma reautenticação da publicação (RF-16): ela
+     * emite um certificado novo para o domínio do painel.
+     *
+     * A resposta é 202: o pedido termina na hora, e a renovação acontece em
+     * segundo plano, no host. O navegador acompanha o resultado por
+     * polling em `/api/proxy/renewal`.
+     */
+    private function renewProxy(Request $request): Response
+    {
+        $domain = strtolower(trim((string) $request->post('domain', '')));
+
+        if (!DomainName::isValid($domain)) {
+            return Response::json(['status' => 'error', 'message' => 'Domínio inválido.'], 422);
+        }
+
+        $service = $this->proxyService();
+
+        // Uma renovação que ficou em andamento sem nunca terminar não pode
+        // travar as próximas: ela é conferida antes do novo pedido.
+        $this->auditRenewals($service->reconcileRenewals());
+
+        try {
+            $renewal = $service->renew($domain, $this->user?->id, $request->clientIp());
+        } catch (ProxyException $exception) {
+            $this->audit->record(
+                $this->user?->id,
+                'proxy.certificate.renew.failed',
+                $domain,
+                $request->clientIp(),
+                ['action' => 'renew']
+            );
+
+            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+        } catch (\Throwable) {
+            return Response::json(
+                ['status' => 'error', 'message' => 'Falha inesperada na renovação do certificado.'],
+                500
+            );
+        }
+
+        $this->audit->record(
+            $this->user?->id,
+            'proxy.certificate.renew.requested',
+            $domain,
+            $request->clientIp()
+        );
+
+        return Response::json([
+            'status' => 'accepted',
+            'renewal' => $renewal,
+        ], 202);
+    }
+
+    /**
+     * O estado de uma renovação de certificado.
+     *
+     * É o que o navegador consulta enquanto a renovação acontece em segundo
+     * plano. A resposta é leve de propósito: ela não relê o estado das portas
+     * nem fala com o host.
+     */
+    private function renewalStatus(Request $request): Response
+    {
+        $domain = strtolower(trim((string) $request->queryParam('domain', '')));
+
+        if (!DomainName::isValid($domain)) {
+            return Response::json(['status' => 'error', 'message' => 'Domínio inválido.'], 422);
+        }
+
+        $service = $this->proxyService();
+
+        $this->auditRenewals($service->reconcileRenewals());
+
+        $renewal = $service->renewalFor($domain);
+
+        return Response::json([
+            'status' => 'ok',
+            'renewal' => $renewal === null ? null : [
+                'domain' => (string) $renewal['domain'],
+                'status' => (string) $renewal['status'],
+                'started_at' => (string) $renewal['started_at'],
+                'finished_at' => $renewal['finished_at'] !== null ? (string) $renewal['finished_at'] : null,
+                'expires_at' => $renewal['expires_at'] !== null ? (string) $renewal['expires_at'] : null,
+                'message' => $renewal['message'] !== null ? (string) $renewal['message'] : null,
+            ],
+        ]);
+    }
+
+    /**
+     * Registra na auditoria as renovações que terminaram.
+     *
+     * A renovação acontece no host: o resultado chega depois, e é aqui que a
+     * conclusão vira registro. Cada renovação é auditada uma única vez,
+     * porque a renovação sai de "running" para um estado final no mesmo
+     * momento em que é conferida.
+     *
+     * @param list<array{domain: string, status: string, user_id: int|null, ip_address: string|null, expires_at: string|null, message: string|null}> $events
+     */
+    private function auditRenewals(array $events): void
+    {
+        foreach ($events as $event) {
+            $succeeded = $event['status'] === RenewalState::STATUS_DONE;
+
+            $this->audit->record(
+                $event['user_id'],
+                $succeeded ? 'proxy.certificate.renewed' : 'proxy.certificate.failed',
+                $event['domain'],
+                $event['ip_address'],
+                $succeeded
+                    ? ['expires_at' => $event['expires_at']]
+                    : ['message' => $event['message']]
+            );
+        }
+    }
+
+    /**
      * O retrato do proxy para a API.
      *
      * @return array<string, mixed>
      */
     private function proxyStatusPayload(): array
     {
-        return $this->proxyService()->status();
+        $service = $this->proxyService();
+
+        $this->auditRenewals($service->reconcileRenewals());
+
+        return $service->status();
     }
 
     /**

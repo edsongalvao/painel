@@ -196,6 +196,10 @@ ensure_directories() {
     # do Caddy do painel: os dois nunca dividem um diretório de chaves.
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR/proxy"
 
+    # O estado das renovações de certificado. Quem escreve é o wrapper
+    # privilegiado, em segundo plano; quem lê é o painel.
+    install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_STATE_DIR/proxy/state"
+
     # O Caddyfile do proxy gerenciado. O diretório é do usuário do painel,
     # porque é o painel quem reescreve a região dos sites a cada publicação.
     install -d -m 0750 -o "$PANEL_USER" -g "$PANEL_USER" "$PANEL_CONFIG_DIR/proxy"

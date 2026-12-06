@@ -11,6 +11,39 @@
 
 	var STORAGE_KEY = 'tinypanel.theme';
 
+	/**
+	 * O aviso da página.
+	 *
+	 * Ele fica no nível da página, e não dentro de um painel específico: a
+	 * renovação de certificado e a remoção de domínio acontecem na tabela de
+	 * domínios, e um erro escrito dentro do wizard — que está fechado — não
+	 * apareceria para quem pediu a operação.
+	 */
+	function pageNotice(message, kind) {
+		var box = document.querySelector('[data-page-notice]');
+
+		if (!box) {
+			return;
+		}
+
+		var text = message || '';
+
+		box.textContent = text;
+		box.hidden = !text;
+
+		if (!text) {
+			box.className = '';
+
+			return;
+		}
+
+		box.className = kind === 'danger'
+			? 'tp-alert tp-alert-danger'
+			: kind === 'warning'
+				? 'tp-alert tp-alert-warning'
+				: 'tp-alert';
+	}
+
 	function currentTheme() {
 		try {
 			return window.localStorage.getItem(STORAGE_KEY) || 'tinypanel';
@@ -812,6 +845,27 @@
 			});
 		}
 
+		// A leitura de um recurso do painel.
+		//
+		// A promessa é rejeitada quando a rede falha: a renovação de
+		// certificado reinicia o proxy gerenciado, e o reinício derruba a
+		// conexão de quem está acessando o painel pelo domínio publicado. A
+		// consulta é repetida até a rede voltar.
+		function get(url) {
+			return fetch(url, {
+				credentials: 'same-origin',
+				headers: { 'X-Requested-With': 'XMLHttpRequest' }
+			}).then(function (response) {
+				return response.json().catch(function () {
+					return { status: 'error', message: 'Resposta inesperada do servidor.' };
+				}).then(function (payload) {
+					payload.httpStatus = response.status;
+
+					return payload;
+				});
+			});
+		}
+
 		// A reautenticação.
 		//
 		// O servidor recusa a publicação de um domínio até que a senha do
@@ -855,11 +909,13 @@
 			box.className = message ? 'mt-3 tp-alert tp-alert-danger' : 'mt-3';
 		}
 
-		function withReauth(url, body, onSuccess) {
+		function withReauth(url, body, onSuccess, onError) {
 			return post(url, body).then(function (result) {
 				if (!result.reauth_required) {
-					if (result.status === 'ok') {
+					if (result.status === 'ok' || result.status === 'accepted') {
 						onSuccess(result);
+					} else if (onError) {
+						onError(result);
 					} else {
 						showError(result.message || 'Não foi possível concluir a operação.');
 					}
@@ -868,7 +924,7 @@
 				}
 
 				pending = function () {
-					return withReauth(url, body, onSuccess);
+					return withReauth(url, body, onSuccess, onError);
 				};
 
 				showReauthError('');
@@ -1201,6 +1257,99 @@
 
 			withReauth('/api/proxy/remove', { domain: domain }, function () {
 				window.location.reload();
+			}, function (result) {
+				pageNotice(
+					result.message || 'Não foi possível remover o domínio ' + domain + '.',
+					'danger'
+				);
+			});
+		});
+
+		// A renovação manual do certificado.
+		//
+		// A renovação acontece em segundo plano, no host: o proxy gerenciado
+		// é reiniciado para que o emissor emita um certificado novo. O
+		// reinício derruba a conexão de quem está acessando o painel pelo
+		// domínio publicado, e é por isso que o pedido termina na hora e o
+		// resultado é acompanhado por polling.
+		var RENEWAL_POLL_INTERVAL = 3000;
+		var RENEWAL_POLL_LIMIT = 60;
+
+		function pollRenewal(domain, attempt) {
+			var current = attempt || 0;
+
+			if (current >= RENEWAL_POLL_LIMIT) {
+				pageNotice(
+					'A renovação de ' + domain + ' ainda não terminou. Confira a tabela de domínios em alguns instantes.',
+					'warning'
+				);
+
+				return;
+			}
+
+			window.setTimeout(function () {
+				get('/api/proxy/renewal?domain=' + encodeURIComponent(domain)).then(function (result) {
+					var renewal = result && result.renewal ? result.renewal : null;
+
+					if (!renewal || renewal.status === 'running') {
+						pollRenewal(domain, current + 1);
+
+						return;
+					}
+
+					if (renewal.status === 'done') {
+						pageNotice('Certificado de ' + domain + ' renovado.');
+
+						window.location.reload();
+
+						return;
+					}
+
+					pageNotice(
+						renewal.message || ('Não foi possível renovar o certificado de ' + domain + '.'),
+						'danger'
+					);
+				}).catch(function () {
+					// A rede caiu junto com o proxy: a consulta é repetida.
+					pollRenewal(domain, current + 1);
+				});
+			}, RENEWAL_POLL_INTERVAL);
+		}
+
+		document.addEventListener('click', function (event) {
+			var renewButton = event.target.closest('[data-proxy-renew]');
+
+			if (!renewButton) {
+				return;
+			}
+
+			var domain = renewButton.getAttribute('data-proxy-renew') || '';
+
+			if (!window.confirm('Renovar o certificado de ' + domain + '? O proxy gerenciado é reiniciado durante a operação.')) {
+				return;
+			}
+
+			renewButton.disabled = true;
+			pageNotice('Renovando o certificado de ' + domain + '…');
+
+			withReauth(
+				'/api/proxy/renew',
+				{ domain: domain },
+				function () {
+					pollRenewal(domain, 0);
+				},
+				function (result) {
+					renewButton.disabled = false;
+
+					pageNotice(
+						result.message || 'Não foi possível renovar o certificado de ' + domain + '.',
+						'danger'
+					);
+				}
+			).catch(function () {
+				renewButton.disabled = false;
+
+				pageNotice('Não foi possível falar com o painel para renovar o certificado.', 'danger');
 			});
 		});
 

@@ -708,8 +708,9 @@ final class Pages
     public static function proxyPanel(array $status, array $sites, array $apps): string
     {
         $state = self::proxyStateCard($status);
-        $table = self::proxySitesTable($sites);
+        $table = self::proxySitesTable($sites, $status['renewals'] ?? []);
         $wizard = self::proxyWizard($apps);
+        $expiry = self::proxyExpiryAlerts($status['expiring'] ?? []);
 
         $blocked = $status['blocked_port'] ?? null;
 
@@ -747,12 +748,55 @@ final class Pages
             </header>
             <div class="tp-card-body">
                 {$warning}
+                {$expiry}
                 {$state}
                 <div class="mt-5">{$table}</div>
                 {$wizard}
             </div>
         </section>
         HTML;
+    }
+
+    /**
+     * Os certificados que estão perto de vencer.
+     *
+     * O proxy renova sozinho; o aviso existe para que a renovação automática
+     * não passe despercebida quando ela para de acontecer — por exemplo,
+     * quando o DNS do domínio deixa de apontar para a VPS.
+     *
+     * @param list<array{domain: string, days: int, expires_at: string, severity: string}> $expiring
+     */
+    private static function proxyExpiryAlerts(array $expiring): string
+    {
+        if ($expiring === []) {
+            return '';
+        }
+
+        $html = '';
+
+        foreach ($expiring as $item) {
+            $days = (int) ($item['days'] ?? 0);
+            $domain = (string) ($item['domain'] ?? '');
+            $severity = (string) ($item['severity'] ?? 'warning');
+
+            if ($days < 0) {
+                $message = 'O certificado de ' . $domain . ' venceu há ' . abs($days)
+                    . (abs($days) === 1 ? ' dia.' : ' dias.');
+            } elseif ($days === 0) {
+                $message = 'O certificado de ' . $domain . ' vence hoje.';
+            } else {
+                $message = 'O certificado de ' . $domain . ' vence em ' . $days
+                    . ($days === 1 ? ' dia.' : ' dias.');
+            }
+
+            $html .= self::alert(
+                $message . ' O proxy renova sozinho, mas confira se o DNS do domínio ainda aponta para esta VPS'
+                . ' — e use "Renovar" na tabela se precisar forçar a emissão agora.',
+                $severity === 'danger' ? 'danger' : 'warning'
+            );
+        }
+
+        return '<div class="space-y-2">' . $html . '</div>';
     }
 
     /**
@@ -806,8 +850,9 @@ final class Pages
      * A tabela dos sites publicados.
      *
      * @param list<array<string, mixed>> $sites
+     * @param list<array<string, mixed>> $renewals
      */
-    private static function proxySitesTable(array $sites): string
+    private static function proxySitesTable(array $sites, array $renewals = []): string
     {
         if ($sites === []) {
             return self::emptyState(
@@ -835,18 +880,75 @@ final class Pages
 
             $statusLabel = $status === 'issued' ? 'Publicado' : 'Aguardando certificado';
 
+            // A renovação só existe quando há TLS: sem ele não há
+            // certificado para pedir de novo.
+            $renew = '<span class="tp-code text-[11px] text-base-content/40">—</span>';
+
+            if ($status === 'issued' && is_array($certificate)) {
+                $renewal = self::latestRenewal($renewals, $domain);
+                $renewalStatus = (string) ($renewal['status'] ?? '');
+
+                if ($renewalStatus === 'running') {
+                    $renew = '<span class="tp-pill tp-pill-info">Renovando…</span>';
+                } else {
+                    $renew = '<button type="button" class="btn btn-ghost btn-xs" data-proxy-renew="'
+                        . View::escape($domain) . '">Renovar</button>';
+
+                    if ($renewalStatus === 'failed') {
+                        $renew .= '<span class="tp-pill tp-pill-danger" title="'
+                            . View::escape((string) ($renewal['message'] ?? 'A renovação falhou.'))
+                            . '">Falhou</span>';
+                    }
+                }
+            }
+
             $rows[] = [
                 '<span class="tp-code">' . View::escape($domain) . '</span>',
                 '<span class="tp-code text-[11px]">' . View::escape((string) ($site['upstream'] ?? '')) . '</span>',
                 '<span class="tp-pill ' . ($status === 'issued' ? 'tp-pill-success' : 'tp-pill-muted') . '">'
                     . View::escape($statusLabel) . '</span>',
                 '<span class="tp-code text-[11px]">' . View::escape($expires) . '</span>',
+                '<div class="flex items-center gap-2">' . $renew . '</div>',
                 '<button type="button" class="btn btn-ghost btn-xs" data-proxy-remove="'
                     . View::escape($domain) . '">Remover</button>',
             ];
         }
 
-        return self::table(['Domínio', 'Destino', 'Estado', 'Certificado', ''], $rows);
+        return self::table(['Domínio', 'Destino', 'Estado', 'Certificado', 'Renovar', ''], $rows);
+    }
+
+    /**
+     * A renovação mais recente de um domínio.
+     *
+     * A lista vem da mais nova para a mais antiga, mas a comparação é pelo
+     * identificador: assim a linha exibida é sempre a última renovação, e
+     * não a primeira que a lista trouxer.
+     *
+     * @param list<array<string, mixed>> $renewals
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function latestRenewal(array $renewals, string $domain): ?array
+    {
+        $latest = null;
+        $latestId = -1;
+
+        foreach ($renewals as $renewal) {
+            if ((string) ($renewal['domain'] ?? '') !== $domain) {
+                continue;
+            }
+
+            $id = (int) ($renewal['id'] ?? 0);
+
+            if ($id <= $latestId) {
+                continue;
+            }
+
+            $latest = $renewal;
+            $latestId = $id;
+        }
+
+        return $latest;
     }
 
     /**
@@ -1230,6 +1332,25 @@ final class Pages
             $label .= ' · válida até ' . $expiresAt;
         }
 
+        if (isset($certificate['expiresIn'])) {
+            $expiresIn = (int) $certificate['expiresIn'];
+            $days = (int) floor($expiresIn / 86400);
+
+            if ($days < 0) {
+                $label .= ' · venceu há ' . abs($days) . ' dia' . (abs($days) === 1 ? '' : 's');
+            } elseif ($expiresIn < 86400) {
+                // O certificado interno do proxy vive poucas horas: dizer
+                // "vence hoje" seria enganoso, e a hora é o número honesto.
+                $hours = max(1, (int) ceil($expiresIn / 3600));
+
+                $label .= ' · vence em ' . $hours . ' hora' . ($hours === 1 ? '' : 's');
+            } elseif ($days === 0) {
+                $label .= ' · vence hoje';
+            } else {
+                $label .= ' · vence em ' . $days . ' dia' . ($days === 1 ? '' : 's');
+            }
+        }
+
         return $label;
     }
 
@@ -1331,7 +1452,12 @@ final class Pages
     public static function alert(string $message, string $kind = 'info'): string
     {
         $icon = $kind === 'danger' ? 'warning' : 'info';
-        $class = $kind === 'danger' ? 'tp-alert tp-alert-danger' : 'tp-alert';
+
+        $class = match ($kind) {
+            'danger' => 'tp-alert tp-alert-danger',
+            'warning' => 'tp-alert tp-alert-warning',
+            default => 'tp-alert',
+        };
 
         return '<div class="' . $class . '" role="alert">' . self::iconMarkup($icon)
             . '<span>' . View::escape($message) . '</span></div>';

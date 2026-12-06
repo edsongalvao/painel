@@ -220,8 +220,18 @@ com outro serviço. O certificado é emitido pelo próprio proxy, por ACME, com
 renovação automática; a remoção de um domínio tira o site do ar e preserva o
 certificado em disco.
 
-O fluxo `static_php` continua pendente, e a emissão real de certificado ainda
-precisa de um domínio de teste na VPS Linux.
+A **renovação manual** e o **alerta de vencimento** também estão entregues. O
+alerta aparece dentro de 30 dias (âmbar) e dentro de 7 dias ou já vencido
+(vermelho). A renovação exige `exposure.manage`, CSRF e reautenticação por
+senha, e acontece **em segundo plano**: `POST /api/proxy/renew` devolve 202 e
+agenda o trabalho no host, porque a renovação reinicia o proxy gerenciado e o
+reinício derrubaria a requisição que a disparou. O wrapper guarda o
+certificado atual, espera o emissor e só descarta o anterior quando o
+certificado **novo** chega — se a emissão não vier, o anterior volta. O
+painel lê o resultado do arquivo de estado do host, fecha a renovação no
+banco e audita a conclusão uma única vez; o navegador acompanha por polling.
+
+O fluxo `static_php` continua pendente.
 
 ---
 
@@ -293,6 +303,7 @@ precisa de um domínio de teste na VPS Linux.
 - Persistência em `panel_domains` e `settings`; auditoria de criação, remoção, renovação e falhas
 - Remoção de domínio que devolve o painel ao perfil IP sem interromper o acesso
 - Reautenticação por senha para alterar exposição ou domínio
+- Alerta de certificado próximo do vencimento e renovação manual, com o certificado anterior preservado quando a emissão falha
 
 **Critério de saída**
 
@@ -447,7 +458,7 @@ O módulo `src/Http/` traz o núcleo de transporte (Request, Response, Router e 
 
 O módulo `src/Telemetry/` cobre a observabilidade do host: `ProcMetricsSource` lê o `/proc` do Linux, `MetricStore` guarda uma amostra por minuto com retenção de 24 horas, `SystemMetrics` produz o retrato único consumido pela interface e pelo stream, `ServiceStatus` verifica Painel, Docker, proxy e UFW por arquivo e binário, e `MetricsStream` emite os frames SSE com heartbeat e duração limitada.
 
-O módulo `src/Proxy/` cobre a publicação de domínios: `DomainName` valida e normaliza o FQDN, `ProxyPlan` monta o plano de publicação (destino, upstream e modo de TLS) e `ManagedCaddyfile` gera o arquivo do proxy gerenciado — a região entre marcadores é reescrita a cada publicação, e o que está fora dela é preservado. `HostState` interpreta o que o wrapper privilegiado viu das portas 80 e 443, `DnsResolver` e `PublicIpResolver` comparam o registro DNS com o IP público da VPS, `CertificateReader` lê o certificado emitido e `ProxyService` orquestra a publicação: o arquivo novo é gravado, o proxy o carrega e só então o domínio entra no banco — se o proxy recusar a configuração, o arquivo anterior volta.
+O módulo `src/Proxy/` cobre a publicação de domínios: `DomainName` valida e normaliza o FQDN, `ProxyPlan` monta o plano de publicação (destino, upstream e modo de TLS) e `ManagedCaddyfile` gera o arquivo do proxy gerenciado — a região entre marcadores é reescrita a cada publicação, e o que está fora dela é preservado. `HostState` interpreta o que o wrapper privilegiado viu das portas 80 e 443, `DnsResolver` e `PublicIpResolver` comparam o registro DNS com o IP público da VPS, `CertificateReader` lê o certificado emitido e `ProxyService` orquestra a publicação: o arquivo novo é gravado, o proxy o carrega e só então o domínio entra no banco — se o proxy recusar a configuração, o arquivo anterior volta. A renovação manual vive ao lado: `RenewalState` e `RenewalStore` leem o resultado que o wrapper escreve no host, e o serviço fecha a renovação no banco e avisa o que terminou.
 
 ---
 
@@ -464,7 +475,7 @@ O módulo `src/Proxy/` cobre a publicação de domínios: `DomainName` valida e 
 | Assets incompletos no binário | Build/empacotamento versionado com verificação de release |
 | Exposição do painel por IP sem TLS | Aviso permanente, allowlist de origem em um clique e TLS por domínio como caminho principal |
 | Emissão de certificado falhar por DNS | Verificação de propagação antes da emissão, estado explícito na interface e ausência de breakage do acesso por IP |
-| Domínio sequestrado após emissão | Revogação e remoção auditadas; renovação monitorada com alerta de validade |
+| Domínio sequestrado após emissão | Revogação e remoção auditadas; renovação monitorada com alerta de validade e renovação manual com restauração do certificado anterior |
 
 ---
 

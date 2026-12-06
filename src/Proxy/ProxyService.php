@@ -42,6 +42,18 @@ final class ProxyService
     /** Chave do cache do IP público na tabela de configurações. */
     private const PUBLIC_IP_SETTING = 'proxy.public_ip';
 
+    /** Dias restantes para o painel avisar que o certificado está perto de vencer. */
+    public const EXPIRY_WARNING_DAYS = 30;
+
+    /** Dias restantes para o painel tratar o certificado como crítico. */
+    public const EXPIRY_CRITICAL_DAYS = 7;
+
+    /**
+     * Quanto tempo o painel espera pelo resultado da renovação antes de
+     * concluir que o processo em segundo plano morreu.
+     */
+    public const RENEWAL_GRACE_SECONDS = 900;
+
     public function __construct(
         private readonly Database $database,
         private readonly ManagedCaddyfile $caddyfile,
@@ -50,6 +62,7 @@ final class ProxyService
         private readonly DnsSource $dns,
         private readonly PublicIpSource $ipResolver,
         private readonly int $panelPort,
+        private readonly ?RenewalStore $renewals = null,
     ) {
     }
 
@@ -425,6 +438,276 @@ final class ProxyService
     }
 
     /**
+     * Pede a renovação do certificado de um domínio publicado.
+     *
+     * A renovação é uma emissão: ela passa pelo wrapper, que guarda o
+     * certificado anterior e só o descarta quando o novo chega.
+     *
+     * A operação acontece em segundo plano. O motivo é concreto: a
+     * renovação reinicia o proxy gerenciado, e o reinício derruba a conexão
+     * de quem está acessando o painel pelo domínio publicado — a requisição
+     * que disparou a renovação morreria no meio, e o administrador veria um
+     * erro mesmo com a renovação feita. Por isso o pedido termina na hora,
+     * e o resultado é lido depois.
+     *
+     * @return array{domain: string, status: string, started_at: string}
+     *
+     * @throws ProxyException
+     */
+    public function renew(string $domain, ?int $userId = null, ?string $ip = null): array
+    {
+        $site = $this->site($domain);
+
+        if ($site === null) {
+            throw new ProxyException('O domínio "' . $domain . '" não está publicado.');
+        }
+
+        if (!$site->secure()) {
+            throw new ProxyException('O domínio "' . $domain . '" não usa TLS: não há certificado a renovar.');
+        }
+
+        if ($this->runningRenewal($domain) !== null) {
+            throw new ProxyException('Já existe uma renovação em andamento para "' . $domain . '".');
+        }
+
+        $now = gmdate('Y-m-d H:i:s');
+
+        $this->database->execute(
+            'INSERT INTO proxy_renewals
+                (domain, status, requested_by, ip_address, started_at, created_at, updated_at)
+             VALUES
+                (:domain, :status, :requested_by, :ip_address, :started_at, :created_at, :updated_at)',
+            [
+                'domain' => $domain,
+                'status' => RenewalState::STATUS_RUNNING,
+                'requested_by' => $userId,
+                'ip_address' => $ip,
+                'started_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]
+        );
+
+        $result = $this->runner->renew($domain);
+
+        if ($result['status'] !== 0) {
+            $message = trim($result['stderr']) !== '' ? trim($result['stderr']) : trim($result['stdout']);
+            $message = $this->scrub($message);
+
+            $this->database->execute(
+                'UPDATE proxy_renewals
+                    SET status = :status, finished_at = :finished_at, message = :message, updated_at = :updated_at
+                  WHERE domain = :domain AND status = :running',
+                [
+                    'status' => RenewalState::STATUS_FAILED,
+                    'finished_at' => gmdate('Y-m-d H:i:s'),
+                    'message' => $message,
+                    'updated_at' => gmdate('Y-m-d H:i:s'),
+                    'domain' => $domain,
+                    'running' => RenewalState::STATUS_RUNNING,
+                ]
+            );
+
+            throw new ProxyException(
+                $message === ''
+                    ? 'Não foi possível renovar o certificado de "' . $domain . '".'
+                    : 'Não foi possível renovar o certificado: ' . $message
+            );
+        }
+
+        return [
+            'domain' => $domain,
+            'status' => RenewalState::STATUS_RUNNING,
+            'started_at' => $now,
+        ];
+    }
+
+    /**
+     * A renovação em andamento de um domínio, quando existe.
+     */
+    public function runningRenewal(string $domain): ?array
+    {
+        $row = $this->database->fetchOne(
+            'SELECT * FROM proxy_renewals WHERE domain = ? AND status = ? ORDER BY id DESC LIMIT 1',
+            [$domain, RenewalState::STATUS_RUNNING]
+        );
+
+        return $row === null ? null : $row;
+    }
+
+    /**
+     * A última renovação de um domínio.
+     */
+    public function renewalFor(string $domain): ?array
+    {
+        $row = $this->database->fetchOne(
+            'SELECT * FROM proxy_renewals WHERE domain = ? ORDER BY id DESC LIMIT 1',
+            [$domain]
+        );
+
+        return $row === null ? null : $row;
+    }
+
+    /**
+     * As renovações conhecidas, das mais recentes para as mais antigas.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function renewals(): array
+    {
+        return $this->database->fetchAll('SELECT * FROM proxy_renewals ORDER BY id DESC LIMIT 50');
+    }
+
+    /**
+     * O estado da renovação no host, lido do arquivo que o wrapper escreve.
+     */
+    public function renewalState(string $domain): ?RenewalState
+    {
+        if ($this->renewals === null) {
+            return null;
+        }
+
+        return $this->renewals->state($domain);
+    }
+
+    /**
+     * Confere as renovações em andamento e fecha as que terminaram.
+     *
+     * O resultado da renovação chega pelo host: o wrapper escreve um arquivo
+     * de estado e o painel o lê. Esta função compara o que está no arquivo
+     * com o que o painel registrou e fecha a renovação no banco.
+     *
+     * Ela devolve os eventos para que a auditoria seja escrita — e só uma
+     * vez, porque a renovação passa de "running" para um estado final aqui.
+     *
+     * @return list<array{domain: string, status: string, user_id: int|null, ip_address: string|null, expires_at: string|null, message: string|null}>
+     */
+    public function reconcileRenewals(): array
+    {
+        $events = [];
+
+        foreach ($this->database->fetchAll(
+            'SELECT * FROM proxy_renewals WHERE status = ? ORDER BY id',
+            [RenewalState::STATUS_RUNNING]
+        ) as $row) {
+            $domain = (string) $row['domain'];
+            $state = $this->renewalState($domain);
+
+            if ($state !== null && $state->running()) {
+                continue;
+            }
+
+            $expiresAt = null;
+            $message = null;
+
+            if ($state === null) {
+                $started = strtotime((string) $row['started_at']);
+
+                // O processo em segundo plano pode ainda estar escrevendo o
+                // arquivo: só a ausência prolongada indica que ele morreu.
+                if ($started !== false && (time() - $started) < self::RENEWAL_GRACE_SECONDS) {
+                    continue;
+                }
+
+                $status = RenewalState::STATUS_FAILED;
+                $message = 'O proxy não devolveu o resultado da renovação.';
+            } elseif ($state->succeeded()) {
+                $status = RenewalState::STATUS_DONE;
+                $expiresAt = $state->expiresAt;
+            } else {
+                $status = RenewalState::STATUS_FAILED;
+                $message = $state->message ?? 'Não foi possível renovar o certificado.';
+            }
+
+            $now = gmdate('Y-m-d H:i:s');
+
+            $this->database->execute(
+                'UPDATE proxy_renewals
+                    SET status = :status, finished_at = :finished_at, expires_at = :expires_at,
+                        message = :message, updated_at = :updated_at
+                  WHERE id = :id',
+                [
+                    'status' => $status,
+                    'finished_at' => $now,
+                    'expires_at' => $expiresAt,
+                    'message' => $message,
+                    'updated_at' => $now,
+                    'id' => (int) $row['id'],
+                ]
+            );
+
+            if ($status === RenewalState::STATUS_DONE) {
+                $this->refreshCertificate($domain);
+            }
+
+            $events[] = [
+                'domain' => $domain,
+                'status' => $status,
+                'user_id' => isset($row['requested_by']) && $row['requested_by'] !== null
+                    ? (int) $row['requested_by']
+                    : null,
+                'ip_address' => isset($row['ip_address']) && $row['ip_address'] !== null
+                    ? (string) $row['ip_address']
+                    : null,
+                'expires_at' => $expiresAt,
+                'message' => $message,
+            ];
+        }
+
+        return $events;
+    }
+
+    /**
+     * Os certificados que estão perto de vencer.
+     *
+     * O Caddy renova sozinho, e continua renovando: o alerta aqui é para o
+     * administrador ver que a renovação automática não está adcascando — por
+     * exemplo, quando o DNS do domínio deixou de apontar para a VPS.
+     *
+     * @param list<array<string, mixed>> $sites
+     *
+     * @return list<array{domain: string, days: int, expires_at: string, severity: string}>
+     */
+    public function expiringCertificates(array $sites): array
+    {
+        $expiring = [];
+
+        foreach ($sites as $site) {
+            if ((string) ($site['target'] ?? '') === '') {
+                continue;
+            }
+
+            // O certificado interno do proxy vive algumas horas e é reemitido
+            // a cada reinício: ele não está vencendo, e um alerta sobre ele
+            // seria ruído em cima de um alarme verdadeiro.
+            if ((string) ($site['ssl_mode'] ?? '') === ProxySite::SSL_INTERNAL) {
+                continue;
+            }
+
+            $certificate = $site['certificate'] ?? null;
+
+            if (!is_array($certificate)) {
+                continue;
+            }
+
+            $expiresIn = (int) ($certificate['expiresIn'] ?? 0);
+            $days = (int) floor($expiresIn / 86400);
+
+            if ($days > self::EXPIRY_WARNING_DAYS) {
+                continue;
+            }
+
+            $expiring[] = [
+                'domain' => (string) $site['domain'],
+                'days' => $days,
+                'expires_at' => (string) ($certificate['expiresAt'] ?? ''),
+                'severity' => $days <= self::EXPIRY_CRITICAL_DAYS ? 'danger' : 'warning',
+            ];
+        }
+
+        return $expiring;
+    }
+    /**
      * O retrato do proxy para a tela e para a API.
      *
      * O estado de cada site é conferido contra o certificado em disco: o Caddy
@@ -443,27 +726,7 @@ final class ProxyService
             $current = $this->statusFor($site->sslMode, $certificate);
 
             if ($current !== $site->status || ($certificate['expiresAt'] ?? null) !== $site->certExpiresAt) {
-                $this->database->execute(
-                    'UPDATE proxy_sites SET status = :status, cert_expires_at = :cert_expires_at, updated_at = :updated_at
-                     WHERE domain = :domain',
-                    [
-                        'status' => $current,
-                        'cert_expires_at' => $certificate['expiresAt'] ?? null,
-                        'updated_at' => gmdate('Y-m-d H:i:s'),
-                        'domain' => $site->domain,
-                    ]
-                );
-
-                $this->database->execute(
-                    'UPDATE panel_domains SET status = :status, cert_expires_at = :cert_expires_at, updated_at = :updated_at
-                     WHERE domain = :domain',
-                    [
-                        'status' => $current,
-                        'cert_expires_at' => $certificate['expiresAt'] ?? null,
-                        'updated_at' => gmdate('Y-m-d H:i:s'),
-                        'domain' => $site->domain,
-                    ]
-                );
+                $this->storeCertificateState($site->domain, $current, $certificate['expiresAt'] ?? null);
 
                 $site = new ProxySite(
                     $site->domain,
@@ -489,7 +752,62 @@ final class ProxyService
             'blocked_port' => $state->blockedPort(),
             'host_proxies' => $state->hostProxies,
             'sites' => $sites,
+            'expiring' => $this->expiringCertificates($sites),
+            'renewals' => $this->renewals(),
         ];
+    }
+
+    /**
+     * Grava o estado do certificado de um domínio nas tabelas do painel.
+     *
+     * As duas tabelas guardam o mesmo dado por lados diferentes: `proxy_sites`
+     * é o registro do que o painel administra, e `panel_domains` é o que as
+     * telas leem.
+     */
+    private function storeCertificateState(string $domain, string $status, ?string $expiresAt): void
+    {
+        $now = gmdate('Y-m-d H:i:s');
+
+        $this->database->execute(
+            'UPDATE proxy_sites SET status = :status, cert_expires_at = :cert_expires_at, updated_at = :updated_at
+             WHERE domain = :domain',
+            [
+                'status' => $status,
+                'cert_expires_at' => $expiresAt,
+                'updated_at' => $now,
+                'domain' => $domain,
+            ]
+        );
+
+        $this->database->execute(
+            'UPDATE panel_domains SET status = :status, cert_expires_at = :cert_expires_at, updated_at = :updated_at
+             WHERE domain = :domain',
+            [
+                'status' => $status,
+                'cert_expires_at' => $expiresAt,
+                'updated_at' => $now,
+                'domain' => $domain,
+            ]
+        );
+    }
+
+    /**
+     * Rele o certificado do domínio em disco e grava o prazo novo.
+     *
+     * É o que a página faz quando o certificado muda fora do painel — por
+     * exemplo, quando a renovação em segundo plano termina.
+     */
+    private function refreshCertificate(string $domain): void
+    {
+        $site = $this->site($domain);
+
+        if ($site === null) {
+            return;
+        }
+
+        $certificate = $this->certificates->inspect($domain);
+
+        $this->storeCertificateState($domain, $this->statusFor($site->sslMode, $certificate), $certificate['expiresAt'] ?? null);
     }
 
     /**
@@ -499,8 +817,7 @@ final class ProxyService
      * o próprio painel escreveu.
      */
     private function publishedPort(string $composePath): ?int
-    {
-        if ($composePath === '' || !is_file($composePath)) {
+    {        if ($composePath === '' || !is_file($composePath)) {
             return null;
         }
 
