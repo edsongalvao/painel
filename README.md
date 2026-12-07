@@ -6,7 +6,7 @@ Painel administrativo single-node para VPS Linux enxuta (1–4 GB de RAM), dark-
 - **Servidor HTTP:** Caddy integrado ao FrankenPHP, com arquivo Caddy próprio e gerenciado pelo painel
 - **Banco:** SQLite em WAL mode
 - **Frontend:** Tailwind CSS, DaisyUI, Alpine.js e HTMX, compilados no release
-- **Tempo real:** SSE para métricas e logs; WebSocket isolado para o console
+- **Tempo real:** SSE para métricas e logs (o console WebSocket não faz parte da versão `v0.1.0`)
 - **Cargas:** Docker Compose na rede interna `panel_internal_net`
 
 ## Requisitos
@@ -46,13 +46,13 @@ http://<ip-publico>:8080
 
 O instalador imprime a URL e as credenciais administrativas ao final — a senha é gerada na instalação e exibida **uma única vez**. O painel exige sessão válida em todas as rotas, exceto `/health` (usado pelo instalador para verificar a prontidão).
 
-Esse acesso trafega em texto claro — o painel mantém o aviso visível e oferece **restringir a origem ao seu IP** (regra UFW) e o **perfil por domínio**, com verificação de DNS e emissão automática de TLS, em `Domínios → Domínios personalizados`.
+Esse acesso trafega em texto claro — o painel mantém o aviso visível e oferece o **perfil por domínio**, com verificação de DNS e emissão automática de TLS, em `Domínios → Domínios personalizados`. A ação **restringir a origem ao seu IP** (regra UFW) ainda não existe nesta versão: o UFW é apenas lido para exibir o estado. Para restringir a origem agora, use a firewall do provedor ou um proxy no host.
 
 ### Contas e sessão
 
 | Papel | Permissões |
 | :--- | :--- |
-| `admin` | todas, incluindo `exposure.manage`, `users.manage`, `firewall.manage`, `ssh.manage` e `console.access` |
+| `admin` | todas, incluindo `exposure.manage`, `users.manage`, `firewall.manage`, `ssh.manage` e `console.access` (permissão reservada: o console WebSocket não faz parte desta versão) |
 | `operator` | `telemetry.view`, `logs.view`, `app.save`, `container.control`, `maintenance.run` |
 
 A sessão dura 12 horas e expira após 2 horas sem atividade. Ações sensíveis exigem **reautenticação por senha**, válida por 15 minutos.
@@ -92,8 +92,11 @@ Verificações:
 ```bash
 php tests/smoke.php          # 13 verificações do ciclo de requisição
 php tests/phase2.php         # 70 verificações de sessão, RBAC, CSRF e auditoria
-php tests/phase3.php         # 109 verificações de shell, navegação e assets
-php tests/phase4.php         # 106 verificações de drill-down e telemetria
+php tests/phase3.php         # 110 verificações de interface, tokens, assets e navegação
+php tests/phase4.php         # 119 verificações de drill-down e telemetria
+php tests/phase6.php         # 131 verificações de variáveis cifradas em repouso
+php tests/deploy.php         # 118 verificações do wizard de deploy
+php tests/proxy.php          # 195 verificações do proxy gerenciado
 php bin/verify-phase1.php    # 40 verificações de estrutura e runtime
 bash -n deploy/install.sh    # sintaxe do instalador
 ```
@@ -113,6 +116,8 @@ Fora de um host com PHP 8.6, as verificações exigem a variável de escape:
 ```bash
 PANEL_ALLOW_UNSUPPORTED_PHP=1 php bin/verify-phase1.php
 ```
+
+O caminho de release tem dois scripts próprios: `bin/build-release.sh` gera o artefato `dist/tinypanel-<tag>.tar.gz` junto do `dist/SHA256SUMS`, e `bin/verify-release.sh` confere o código-fonte e o artefato. O procedimento completo está em [docs/release.md](./docs/release.md).
 
 O runtime de produção é o PHP 8.6 embutido no FrankenPHP fixado em [deploy/runtime.lock](./deploy/runtime.lock); a versão e o checksum são validados pelo instalador antes de a unidade ser ativada.
 

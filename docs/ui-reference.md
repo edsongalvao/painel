@@ -198,7 +198,7 @@ O badge de plano some e vira um badge de **versão do painel** e de **perfil do 
 - **Sem troca de cluster:** o card de contexto da sidebar é fixo e informational.
 - **Domínios:** a seção precisa de um terceiro bloco, **Domínio do painel**, acima dos subdomínios das aplicações, com IP público detectado, URL de acesso, estado do certificado e ação de remoção — é a interface da RF-16.
 - **Ciclo de vida do certificado:** o bloco de domínios mostra o prazo de validade, avisa quando o certificado está perto de vencer e oferece a renovação manual. A emissão é do proxy gerenciado, e o painel só administra os domínios que ele mesmo publicou.
-- **Console:** mantido em `/console/ws`, sem subdomínio próprio na primeira versão (decisão pendente 2 do PRD).
+- **Console:** o console WebSocket usará `/console/ws`, no mesmo host e no mesmo certificado do painel, sem subdomínio próprio. O console não faz parte da versão `v0.1.0`; a implementação está prevista para uma fase posterior.
 - **Sem CDN:** Tailwind, DaisyUI, Alpine.js e HTMX são compilados e servidos localmente; o `cdn.tailwindcss.com` do protótipo `docs/template.html` é referência visual, não implementação.
 
 ---
