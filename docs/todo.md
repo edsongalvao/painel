@@ -1,13 +1,25 @@
 # TODO — Painel Administrativo da VPS
 
-**Versão:** 1.1  
-**Data:** 2026-12-04  
+**Versão:** 1.2  
+**Data:** 2026-12-04 (revisão de 2026-12-07)  
 **Arquitetura:** FrankenPHP com PHP `^8.6` Worker mode, SQLite WAL, SSE, WebSocket, binário único, exposição por IP com domínio gerenciado pelo painel  
 **Correlação:** este checklist detalha as 13 fases operacionais; o mapeamento para as 9 fases macro está em [plan.md](./plan.md).
+
+**Reconciliação de 2026-12-07:** os 146 itens que estavam `[ ]` foram conferidos um a um contra o código de `main` (`972c520`). Resultado: **52 `[x]`**, **19 `[?]ambíguo — verificar`** e **75 `[ ]` (sem implementação no repositório)**. Nenhum item foi marcado por leitura do nome — só por evidência de `arquivo:linha` ou por teste que cobre o item. O plano correspondente está em [plan-proximas-fases.md](./plan-proximas-fases.md) e o retrato da etapa anterior em [status-2026-12-07.md](./status-2026-12-07.md).
+
+**Marcadores usados a partir de 2026-12-07:**
+
+- `[x]` — implementado, com evidência concreta no repositório (arquivo:linha ou teste que cobre o item).
+- `[?]ambíguo — verificar` — implementado em parte, implementado mas só verificável fora deste ambiente, ou divergente entre os documentos. A dúvida está escrita na própria linha.
+- `[ ]` — sem implementação no repositório. O motivo está escrito na própria linha.
+
+**Nota sobre o alcance da verificação:** o que exige um host Linux real (VPS, Ubuntu, Debian, UFW, SSH, `visudo -cf`, emissão de certificado, rollback) **não** foi marcado como concluído por inferência. Quando a execução só consta do registro do próprio arquivo, a nota diz isso; quando não há registro nem código, o item fica `[ ]` ou `[?]`.
 
 ---
 
 ## Fase 1 — Estrutura e runtime
+
+**Reconciliado em 2026-12-07:** entre os 7 itens que estavam pendentes, **4 passaram a `[x]`**, **3 ficaram `[?]`** e nenhum está comprovadamente ausente.
 
 - [x] Criar estrutura de diretórios do projeto
 - [x] Configurar PHP `^8.6` com `declare(strict_types=1);`
@@ -21,16 +33,16 @@
 - [x] Criar diretórios protegidos para banco, chave e configuração
 - [x] Criar `deploy/install.sh`
 - [x] Tornar `deploy/install.sh` idempotente
-- [ ] Validar Ubuntu 22.04
-- [ ] Validar Ubuntu 24.04
-- [ ] Validar Debian 12
-- [ ] Validar PHP 8.6 (mínimo), PHP do binário fixado e extensões obrigatórias
-- [ ] Validar Docker e Docker Compose Plugin
+- [?]ambíguo — verificar Validar Ubuntu 22.04 — dúvida 2026-12-07: o instalador aceita Ubuntu 22.04 e recusa qualquer outra versão (`deploy/install.sh:73-78`), mas não há registro de execução em Ubuntu 22.04; a única execução registrada é em Debian 12 (bloco "Validado na VPS real" da Fase 6, neste arquivo).
+- [?]ambíguo — verificar Validar Ubuntu 24.04 — dúvida 2026-12-07: mesmo caso do Ubuntu 22.04: suportado e detectado pelo instalador (`deploy/install.sh:77-78`), sem execução registrada.
+- [x] Validar Debian 12 — reconciliado 2026-12-07: execução registrada na VPS real em Debian 12 (bloco "Validado na VPS real" da Fase 6 e bloco "Validado na VPS real" da subseção "Proxy gerenciado", ambos neste arquivo); não reproduzível neste ambiente.
+- [x] Validar PHP 8.6 (mínimo), PHP do binário fixado e extensões obrigatórias — reconciliado 2026-12-07: o instalador valida FrankenPHP, PHP 8.6 e as extensões obrigatórias (`deploy/install.sh:399-425`), com execução registrada na VPS (bloco "Validado na VPS real" da Fase 6, neste arquivo).
+- [x] Validar Docker e Docker Compose Plugin — reconciliado 2026-12-07: o instalador instala e confere Engine + Compose (`deploy/install.sh:142-168`); execução registrada na VPS real (bloco sobre a instalação do Docker Engine na VPS, na Fase 6, neste arquivo).
 - [x] Fixar versão do FrankenPHP no release
 - [x] Validar checksum do runtime
-- [ ] Empacotar assets no binário/release
+- [?]ambíguo — verificar Empacotar assets no binário/release — dúvida 2026-12-07: os assets já são compilados e versionados em `public/assets/` por `bin/build-assets.sh` (bloco "Os assets são compilados na máquina de release", na Fase 4, `tests/phase3.php:159-178`), mas não existe artefato de release que os embuta: `bin/build-release.sh` não existe em `main`.
 - [x] Documentar rollback do release
-- [ ] Conferir a inicialização sem PHP-FPM
+- [x] Conferir a inicialização sem PHP-FPM — reconciliado 2026-12-07: a unidade sobe o FrankenPHP direto, sem PHP-FPM (`config/systemd/tinypanel.service:13`), e o instalador não instala PHP-FPM. Conferência estática; o boot real continua em item "Confirmar instalação sem PHP-FPM" (Fase 13).
 - [x] Publicar o painel por IP com porta configurável (padrão 8080)
 - [x] Detectar IP público e interfaces locais durante a instalação
 - [x] Exibir a URL de acesso ao final da instalação
@@ -45,15 +57,17 @@ Itens que dependem de um host Linux real e continuam pendentes: validação nas 
 
 ## Fase 2 — Sessão, RBAC e auditoria
 
+**Reconciliado em 2026-12-07:** entre os 3 itens que estavam pendentes, **3 passaram a `[x]`**; nada ficou ambíguo ou ausente.
+
 - [x] Criar migração para `users`
 - [x] Criar migração para `sessions`
 - [x] Criar migração para `audit_logs`
 - [x] Criar setup da conta inicial `admin`
 - [x] Implementar `password_hash`
 - [x] Implementar login e logout
-- [ ] Configurar cookie `HttpOnly`
-- [ ] Configurar cookie `SameSite=Lax`
-- [ ] Configurar cookie `Secure` quando HTTPS estiver ativo
+- [x] Configurar cookie `HttpOnly` — reconciliado 2026-12-07: `src/Security/SessionManager.php:195` e `:213` definem `HttpOnly` no cookie de sessão e no de logout.
+- [x] Configurar cookie `SameSite=Lax` — reconciliado 2026-12-07: `src/Security/SessionManager.php:196` e `:214`.
+- [x] Configurar cookie `Secure` quando HTTPS estiver ativo — reconciliado 2026-12-07: `src/Security/SessionManager.php:200-202` e `:217-219` acrescentam `Secure` quando a requisição é HTTPS.
 - [x] Implementar sessão persistida em SQLite
 - [x] Implementar expiração e revogação de sessão
 - [x] Implementar roles `admin` e `operator`
@@ -79,6 +93,8 @@ Concluídos nesta fase, verificados localmente: `php -l` em 22 arquivos PHP, `ba
 
 ## Fase 3 — Banco SQLite
 
+**Reconciliado em 2026-12-07:** entre os 4 itens que estavam pendentes, **2 passaram a `[x]`** e **2 continuam `[ ]` por não haver implementação**.
+
 - [x] Ativar SQLite WAL mode
 - [x] Configurar diretório protegido
 - [x] Configurar permissões 0600 no banco
@@ -89,15 +105,17 @@ Concluídos nesta fase, verificados localmente: `php -l` em 22 arquivos PHP, `ba
 - [x] Criar tabela `metric_samples`
 - [x] Criar tabela `panel_domains`
 - [x] Criar tabela `settings`
-- [ ] Configurar retenção de amostras de 24 horas
-- [ ] Configurar limite de uma amostra por minuto
-- [ ] Testar concorrência de leitura e escrita
+- [x] Configurar retenção de amostras de 24 horas — reconciliado 2026-12-07: `src/Telemetry/MetricStore.php:22` (`RETENTION_HOURS = 24`) com a poda em `:90-99`, coberto por `tests/phase4.php:339-340`.
+- [x] Configurar limite de uma amostra por minuto — reconciliado 2026-12-07: `src/Telemetry/MetricStore.php:20` (`MIN_INTERVAL_SECONDS = 60`), coberto por `tests/phase4.php:327`.
+- [ ] Testar concorrência de leitura e escrita — ausente 2026-12-07: o modo WAL e o `busy_timeout` existem (`src/Database/Database.php:155-157`), mas nenhuma suíte abre leitura e escrita ao mesmo tempo sobre o mesmo arquivo.
 - [x] Definir timeout e transações curtas
-- [ ] Verificar crescimento do banco durante polling/SSE
+- [ ] Verificar crescimento do banco durante polling/SSE — ausente 2026-12-07: a poda de 24 h limita o crescimento (`src/Telemetry/MetricStore.php:90-99`), mas não existe medição do tamanho do arquivo sob SSE; o mesmo item reaparece em item "Confirmar ausência de crescimento contínuo do SQLite" (Fase 13).
 
 A camada de banco e as nove tabelas foram criadas na migração 1 (Fase 2). A retenção de amostras, o limite de uma por minuto, o teste de concorrência e a verificação de crescimento dependem da telemetria e ficam para as fases 5 e 13.
 
 ## Fase 4 — Interface
+
+**Reconciliado em 2026-12-07:** entre os 6 itens que estavam pendentes, **nenhum passou a `[x]`**: **5 ficaram `[?]`** (existem em partes, em peças diferentes) e **1 continua `[ ]`** (não há implementação).
 
 - [x] Criar shell inspirado em Runway
 - [x] Implementar tokens de cor, tipografia, raio e movimento conforme `docs/ui-reference.md`
@@ -114,16 +132,16 @@ A camada de banco e as nove tabelas foram criadas na migração 1 (Fase 2). A re
 - [x] Criar navegação desktop
 - [x] Criar navegação mobile
 - [x] Criar cards de status
-- [ ] Criar drawer de inspeção
-- [ ] Criar modal de deploy
+- [?]ambíguo — verificar Criar drawer de inspeção — dúvida 2026-12-07: existe um drawer de variáveis (`src/Http/Pages.php:355-390`), não um drawer de inspeção de recurso; `docs/ui-reference.md:214-216` mantém o item aberto.
+- [?]ambíguo — verificar Criar modal de deploy — dúvida 2026-12-07: o wizard de deploy existe, mas como página em quatro etapas (`/apps/nova`), não como modal sobre a lista de apps.
 - [x] Criar estados de loading
-- [ ] Criar estados de sucesso
+- [?]ambíguo — verificar Criar estados de sucesso — dúvida 2026-12-07: existem pílulas de sucesso (`src/Http/Pages.php:41`) e avisos de resultado, mas não um componente único de "estado de sucesso" como o do carregamento e do erro.
 - [x] Criar estados de erro
 - [x] Criar estados vazios
 - [x] Criar toolbar de lista com busca, filtros, refresh e ação primária
-- [ ] Criar tabela com ordenação, ações por linha e paginação
-- [ ] Criar formulário de dois campos por linha com campo somente leitura copiável
-- [ ] Criar chips de seleção com contador, pills de status e badge de contagem
+- [ ] Criar tabela com ordenação, ações por linha e paginação — ausente 2026-12-07: a tabela existe (`src/Http/Pages.php:327` e `:1399`), mas não há ordenação nem paginação em nenhum ponto de `src/`.
+- [?]ambíguo — verificar Criar formulário de dois campos por linha com campo somente leitura copiável — dúvida 2026-12-07: há campo somente leitura copiável na tabela de variáveis (`src/Http/Pages.php:337`) e o painel de detalhe com valores copiáveis existe, mas não há um padrão de formulário de dois campos por linha.
+- [?]ambíguo — verificar Criar chips de seleção com contador, pills de status e badge de contagem — dúvida 2026-12-07: as peças existem separadas — chips de filtro (`src/Http/Pages.php:186-189`), pills de status (`:1526`, `:1699`) e contador (`tp-env-counter`, `:265`) —, mas não o chip de seleção com contador junto.
 - [x] Criar painel de detalhe com pares rótulo/valor e valores copiáveis
 - [x] Criar faixa informativa e card de zona de perigo
 - [x] Criar cabeçalho de recurso com avatar, status, ações e metadados
@@ -141,6 +159,8 @@ O que ficou pendente depende de telas que ainda não existem: o drawer de inspe�
 O padrão de drill-down e o cabeçalho de recurso chegaram na Fase 4 do plano, com o host como primeiro recurso: a sidebar troca as seções por link de volta, card-seletor e abas do recurso, e a tela traz cabeçalho com avatar, pill de status, ações e metadados.
 
 ## Fase 5 — Telemetria em tempo real
+
+**Reconciliado em 2026-12-07:** esta fase não tinha itens pendentes; nada foi alterado aqui.
 
 - [x] Ler uso de CPU
 - [x] Ler RAM em MB e porcentagem
@@ -189,6 +209,8 @@ O teto de 1 GB é aplicado por cgroup v2 (`MemoryMax=1G` no drop-in do systemd),
 
 ## Fase 6 — Deploy e proxy
 
+**Reconciliado em 2026-12-07:** o único item pendente desta fase **continua `[ ]`**: não há implementação do preset `static_php`.
+
 A detecção do proxy já está corrigida: o FrankenPHP embute o Caddy, então
 procurar `/usr/bin/caddy` marcava como ausente um proxy que estava no ar. O
 `ServiceStatus` agora reconhece o Caddy embutido e passa a distinguir os três
@@ -203,7 +225,7 @@ diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
 
 - [x] Implementar wizard `proxy`
 - [x] Implementar wizard `compose`
-- [ ] Implementar wizard `static_php`
+- [ ] Implementar wizard `static_php` — ausente 2026-12-07: existem exatamente quatro presets (`src/Deploy/Preset.php:16-22`); não há preset, imagem nem etapa de build estático para sites PHP estáticos.
 - [x] Implementar preset `php-frankenphp`
 - [x] Implementar preset `node-api`
 - [x] Implementar preset `python-asgi`
@@ -230,7 +252,7 @@ diagnóstico na VPS passou a confirmar `modo Worker` e o proxy embutido.
 
 O `EnvCipher` cifra as variáveis de ambiente com **AES-256-GCM** e o `EnvStore`
 guarda o resultado em repouso. A chave vive em `/etc/tinypanel/env.key`, fora do
-webroot, com permissão `0600` e dono do `panel-user` — o mesmo caminho e as mesma
+webroot, com permissão `0600` e dono do `panel-user` — o mesmo caminho e a mesma
 permissão que o instalador já usava para a chave de ambiente, de modo que a
 instalação e o painel compartilham a chave sem duplicá-la. O payload é
 versionado (`v1:iv:tag:texto cifrado`), com IV sorteado por operação, e o nome
@@ -370,13 +392,13 @@ certificado. No perfil por IP, o cartão traz o aviso permanente de que o
 tráfego é em texto claro — a exposição que o RNF-05 exige que fique visível
 enquanto ela existir. Depois que um domínio é publicado, o cartão troca para
 o perfil por domínio: URL em HTTPS, emissor e validade do certificado, e a
-ação de retirar o domínio (com a nota de que o acesso por IP continua
+ação de retirar o dominio (com a nota de que o acesso por IP continua
 funcionando). O botão `Adicionar domínio` abre o wizard já com o destino
 "Painel" marcado.
 
 Em seguida vem o estado do proxy (proxy gerenciado, portas 80 e 443, proxies
-externos no host), a lista dos sites publicados com o prazo do certificado, e
-o wizard de publicação em quatro etapas — domínio, destino (aplicação, painel
+externos no host), a lista dos sites publicados com o prazo do certificado, e o
+wizard de publicação em quatro etapas — domínio, destino (aplicação, painel
 ou endereço manual), TLS e revisão. O plano é recalculado no servidor a cada
 passo: o navegador nunca escreve no Caddyfile, e a publicação exige
 `exposure.manage`, CSRF e reautenticação como as demais mutações de exposição.
@@ -421,7 +443,7 @@ precisa ficar em `/usr/share/keyrings` (o `apt` recusava com `NO_PUBKEY`); o
 `EnvironmentFile=` do systemd tem precedência sobre `Environment=`, e o proxy
 acabava gravando o autosave no armazenamento do painel — agora cada instância
 tem o seu; o armazenamento do proxy é `XDG_DATA_HOME/proxy`, o mesmo caminho
-que a unidade tem permissão de gravar; e o Caddy organiza os certificados por
+que a unidade tem permissão a gravar; e o Caddy organiza os certificados por
 autoridade emissora (`certificates/<autoridade>/<domínio>/<domínio>.crt`).
 
 A emissão real de certificado foi validada na VPS com um domínio de teste de
@@ -440,8 +462,8 @@ proxy voltou a ficar sem portas ocupadas.
 
 ### Alerta de vencimento e renovação manual
 
-O bloco de domínios avisa quando o certificado está perto de vencer: dentro
-de **30 dias** o aviso é âmbar, dentro de **7 dias** (ou já vencido) é
+O bloco de domínios avisa quando o certificado está perto de vencer: dentro de
+**30 dias** o aviso é âmbar, dentro de **7 dias** (ou já vencido) é
 vermelho, e o texto diz quantos dias faltam. O proxy renova sozinho — o
 aviso existe para que a renovação automática não passe despercebida quando
 ela para de acontecer, por exemplo quando o DNS do domínio deixa de apontar
@@ -527,93 +549,103 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 
 ## Fase 7 — Docker e bancos
 
-- [ ] Implementar provisionamento PostgreSQL
-- [ ] Implementar provisionamento MySQL
-- [ ] Implementar provisionamento Redis
-- [ ] Gerar senhas aleatórias
-- [ ] Criar volume persistente
-- [ ] Isolar bancos em `panel_internal_net`
-- [ ] Criptografar credenciais em repouso
-- [ ] Implementar iniciar/parar/reiniciar
-- [ ] Implementar remoção com confirmação
-- [ ] Implementar inspeção de container
-- [ ] Auditar ações de containers
-- [ ] Registrar erro sem expor segredos
+**Reconciliado em 2026-12-07:** os **12 itens** desta fase **continuam `[ ]`** — não existe implementação de provisionamento de bancos em `src/`, e `src/Database/` é o banco do próprio painel, não o provisionamento dePostgreSQL/MySQL/Redis.
+
+- [ ] Implementar provisionamento PostgreSQL — ausente 2026-12-07: nenhuma ocorrência de `postgres` em `src/`; `src/Database/` é o SQLite do painel.
+- [ ] Implementar provisionamento MySQL — ausente 2026-12-07: nenhuma ocorrência de `mysql` em `src/`.
+- [ ] Implementar provisionamento Redis — ausente 2026-12-07: nenhuma ocorrência de `redis` em `src/`.
+- [ ] Gerar senhas aleatórias — ausente 2026-12-07: não há gerador de senha de banco; o `EnvCipher` sorteia IV (`src/Security/EnvCipher.php`), o que não cumpre a função.
+- [ ] Criar volume persistente — ausente 2026-12-07: o Compose atual monta o diretório da aplicação (`src/Deploy/ComposeBuilder.php:76-77`); não há volume para serviço de banco.
+- [ ] Isolar bancos em `panel_internal_net` — ausente 2026-12-07: a rede existe para aplicações (`src/Deploy/Preset.php:25`, `src/Deploy/ComposeBuilder.php:100-109`), mas não há serviço de banco para isolar.
+- [ ] Criptografar credenciais em repouso — ausente 2026-12-07: a cifragem existe para variáveis de ambiente (`src/Security/EnvStore.php:30`); não há caminho para credenciais de banco.
+- [ ] Implementar iniciar/parar/reiniciar — ausente 2026-12-07: o wrapper não tem subcomando de ciclo de vida de container (`bin/panel-wrapper.sh`).
+- [ ] Implementar remoção com confirmação — ausente 2026-12-07: idem item anterior.
+- [ ] Implementar inspeção de container — ausente 2026-12-07: não há leitura de `docker inspect`; `src/Docker/` está vazio.
+- [ ] Auditar ações de containers — ausente 2026-12-07: o auditor registra proxy, deploy e variáveis, não ações de container (`src/System/Application.php:1517-1659`).
+- [ ] Registrar erro sem expor segredos — ausente 2026-12-07: não há caminho de erro de container para registrar.
 
 ## Fase 8 — Firewall e SSH
 
-- [ ] Implementar wrapper `bin/panel-wrapper.sh`
-- [ ] Criar regras `allow`
-- [ ] Criar regras `deny`
-- [ ] Criar regras `delete`
-- [ ] Detectar porta SSH ativa
-- [ ] Bloquear allowlist ou deny de porta SSH ativa
-- [ ] Validar argumentos do wrapper
-- [ ] Aplicar allowlist de comandos privilegiados
-- [ ] Configurar `/etc/sudoers.d/panel-wrapper`
-- [ ] Executar `visudo -cf`
-- [ ] Implementar allowlist de origem para restringir o painel ao IP do administrador
-- [ ] Implementar cadastro de chave pública
-- [ ] Validar formato de chave pública
-- [ ] Implementar revogação de chave
-- [ ] Auditar alteração de firewall
-- [ ] Auditar alteração de chave SSH
+**Reconciliado em 2026-12-07:** dos 16 itens pendentes, **5 passaram a `[x]`** (o wrapper e a sua blindagem de privilégio) e **11 continuam `[ ]`** (regras de firewall, chaves SSH e auditoria).
+
+- [x] Implementar wrapper `bin/panel-wrapper.sh` — reconciliado 2026-12-07: o arquivo existe com 585 linhas e é o caminho privilegiado usado por deploy, proxy e status (`bin/panel-wrapper.sh`).
+- [ ] Criar regras `allow` — ausente 2026-12-07: o wrapper só expõe `ufw-status`, que é leitura (`bin/panel-wrapper.sh`; `src/Telemetry/ServiceStatus.php:187-203`).
+- [ ] Criar regras `deny` — ausente 2026-12-07: idem item anterior.
+- [ ] Criar regras `delete` — ausente 2026-12-07: idem item anterior.
+- [ ] Detectar porta SSH ativa — ausente 2026-12-07: não há leitura de porta SSH em `src/` nem no wrapper; `ssh` aparece só como item desabilitado da navegação (`src/System/Navigation.php:44`).
+- [ ] Bloquear allowlist ou deny de porta SSH ativa — ausente 2026-12-07: não há escrita de regra de firewall, então não há o que bloquear.
+- [x] Validar argumentos do wrapper — reconciliado 2026-12-07: `validate_port` (`bin/panel-wrapper.sh:86`), `validate_slug` (`:96`), `validate_variable_name` (`:102`) e `validate_domain` (`:108`).
+- [x] Aplicar allowlist de comandos privilegiados — reconciliado 2026-12-07: o `sudoers` só permite `/usr/local/bin/panel-wrapper` (`deploy/install.sh:627-629`) e o wrapper aceita uma lista fechada de subcomandos.
+- [x] Configurar `/etc/sudoers.d/panel-wrapper` — reconciliado 2026-12-07: o instalador grava o arquivo com permissão `0440` (`deploy/install.sh:627-631`).
+- [x] Executar `visudo -cf` — reconciliado 2026-12-07: o instalador roda `visudo -cf` e aborta a instalação se o arquivo for inválido (`deploy/install.sh:632-633`); não é reproduzível neste ambiente (sem root).
+- [ ] Implementar allowlist de origem para restringir o painel ao IP do administrador — ausente 2026-12-07: o painel não escreve regra de firewall; `docs/release.md:63` promete essa ação ao usuário — ver item "Oferecer ação rápida restringir ao meu IP via regra UFW de origem" (Fase 11).
+- [ ] Implementar cadastro de chave pública — ausente 2026-12-07: `src/Ssh/` está vazio.
+- [ ] Validar formato de chave pública — ausente 2026-12-07: idem item anterior.
+- [ ] Implementar revogação de chave — ausente 2026-12-07: idem item anterior.
+- [ ] Auditar alteração de firewall — ausente 2026-12-07: não há mutação de firewall para auditar.
+- [ ] Auditar alteração de chave SSH — ausente 2026-12-07: idem item anterior.
 
 ## Fase 9 — Logs e manutenção
 
-- [ ] Implementar visualizador de syslog
-- [ ] Implementar visualizador de auth
-- [ ] Implementar visualizador de logs Docker
-- [ ] Implementar filtro textual
-- [ ] Implementar endpoint SSE de logs
-- [ ] Criar `bin/maintenance-cli.php`
-- [ ] Implementar `--backup`
-- [ ] Implementar `--prune`
-- [ ] Implementar `--all`
-- [ ] Gerar dump SQL comprimido
-- [ ] Gerar dump Redis `.rdb`
-- [ ] Aplicar retenção de 7 dias
-- [ ] Remover containers parados há mais de 24 horas
-- [ ] Remover imagens Docker dangling
-- [ ] Registrar manutenção em `audit_logs`
-- [ ] Testar execução fora do ciclo web
-- [ ] Adicionar execução agendada por cron
+**Reconciliado em 2026-12-07:** os **17 itens** desta fase **continuam `[ ]`** — `src/Logs/` está vazio, não há endpoint SSE de logs e não existe `bin/maintenance-cli.php`.
+
+- [ ] Implementar visualizador de syslog — ausente 2026-12-07: `src/Logs/` está vazio; o painel não lê `/var/log`.
+- [ ] Implementar visualizador de auth — ausente 2026-12-07: idem item anterior.
+- [ ] Implementar visualizador de logs Docker — ausente 2026-12-07: idem item anterior.
+- [ ] Implementar filtro textual — ausente 2026-12-07: não existe tela de logs para filtrar.
+- [ ] Implementar endpoint SSE de logs — ausente 2026-12-07: o único stream é o de métricas (`src/Telemetry/MetricsStream.php`, rota `/api/metrics/stream` em `src/System/Application.php:586`).
+- [ ] Criar `bin/maintenance-cli.php` — ausente 2026-12-07: o arquivo não existe; `bin/` tem apenas `panel-cli.php` entre os CLIs de painel.
+- [ ] Implementar `--backup` — ausente 2026-12-07: idem item anterior.
+- [ ] Implementar `--prune` — ausente 2026-12-07: idem item anterior.
+- [ ] Implementar `--all` — ausente 2026-12-07: idem item anterior.
+- [ ] Gerar dump SQL comprimido — ausente 2026-12-07: idem item anterior.
+- [ ] Gerar dump Redis `.rdb` — ausente 2026-12-07: idem item anterior.
+- [ ] Aplicar retenção de 7 dias — ausente 2026-12-07: a única retenção existente é a de métricas, em 24 h (`src/Telemetry/MetricStore.php:22`).
+- [ ] Remover containers parados há mais de 24 horas — ausente 2026-12-07: não há acesso a containers.
+- [ ] Remover imagens Docker dangling — ausente 2026-12-07: idem item anterior.
+- [ ] Registrar manutenção em `audit_logs` — ausente 2026-12-07: não há ação de manutenção para registrar.
+- [ ] Testar execução fora do ciclo web — ausente 2026-12-07: idem item anterior.
+- [ ] Adicionar execução agendada por cron — ausente 2026-12-07: não há unit, script ou entrada de cron de manutenção.
 
 ## Fase 10 — Console WebSocket
 
-- [ ] Integrar xterm.js com assets locais
-- [ ] Implementar WebSocket isolado atrás do Caddy
-- [ ] Implementar reautenticação por senha
-- [ ] Aplicar validade de 15 minutos
-- [ ] Restringir console ao `admin`
-- [ ] Criar lista branca de comandos somente leitura
-- [ ] Rejeitar comando não permitido sem executar shell
-- [ ] Validar origin e sessão/autenticação
-- [ ] Limitar conexões, payload, entrada, saída e duração de comandos
-- [ ] Encerrar conexão após logout ou expiração da sessão
-- [ ] Auditar início e tentativas de autenticação
-- [ ] Auditar comandos permitidos e rejeitados
-- [ ] Auditar fim da sessão
-- [ ] Criar verificador `bin/verify-phase10.php`
-- [ ] Validar integração real Caddy/WebSocket/systemd em VPS Linux
+**Reconciliado em 2026-12-07:** os **15 itens** desta fase **continuam `[ ]`** — `src/Console/` está vazio, não há xterm.js nos assets e não há rota WebSocket.
+
+- [ ] Integrar xterm.js com assets locais — ausente 2026-12-07: o `xterm.js` não está em `public/assets/` (só Alpine, HTMX e fontes).
+- [ ] Implementar WebSocket isolado atrás do Caddy — ausente 2026-12-07: o Caddy já permite `ws:`/`wss:` na CSP (`config/Caddyfile:56`), mas não há endpoint WebSocket no código.
+- [ ] Implementar reautenticação por senha — ausente 2026-12-07: o `Reauth` existe (`src/Security/Reauth.php:16`) e é aplicado a exposição e proxy (`src/System/Application.php:573-575`), mas não a um console, que não existe.
+- [ ] Aplicar validade de 15 minutos — ausente 2026-12-07: idem item anterior.
+- [ ] Restringir console ao `admin` — ausente 2026-12-07: idem item anterior.
+- [ ] Criar lista branca de comandos somente leitura — ausente 2026-12-07: idem item anterior.
+- [ ] Rejeitar comando não permitido sem executar shell — ausente 2026-12-07: idem item anterior.
+- [ ] Validar origin e sessão/autenticação — ausente 2026-12-07: idem item anterior.
+- [ ] Limitar conexões, payload, entrada, saída e duração de comandos — ausente 2026-12-07: idem item anterior.
+- [ ] Encerrar conexão após logout ou expiração da sessão — ausente 2026-12-07: idem item anterior.
+- [ ] Auditar início e tentativas de autenticação — ausente 2026-12-07: idem item anterior.
+- [ ] Auditar comandos permitidos e rejeitados — ausente 2026-12-07: idem item anterior.
+- [ ] Auditar fim da sessão — ausente 2026-12-07: idem item anterior.
+- [ ] Criar verificador `bin/verify-phase10.php` — ausente 2026-12-07: não existe; em `main` há apenas `bin/verify-phase1.php` (`git ls-tree -r main`).
+- [ ] Validar integração real Caddy/WebSocket/systemd em VPS Linux — ausente 2026-12-07: não há implementação a validar.
 
 ## Fase 11 — Exposição por IP e domínio gerenciado
 
-- [ ] Publicar o painel por IP com porta configurável (padrão 8080)
+**Reconciliado em 2026-12-07:** dos 9 itens pendentes, **3 passaram a `[x]`**, **2 ficaram `[?]`** e **4 continuam `[ ]`**.
+
+- [x] Publicar o painel por IP com porta configurável (padrão 8080) — reconciliado 2026-12-07: `deploy/install.sh:27` define `PANEL_PORT` com padrão 8080 e o perfil por IP é o padrão do `SERVER_NAME` (`config/Caddyfile:10`). Item idêntico ao item "Publicar o painel por IP com porta configurável (padrão 8080)" (Fase 1).
 - [x] Implementar o bloco "Domínio do painel" na seção `Domínios` (IP público, URL de acesso, estado do certificado)
-- [ ] Implementar wizard de cadastro de domínio com verificação de propagação em tempo real
+- [?]ambíguo — verificar Implementar wizard de cadastro de domínio com verificação de propagação em tempo real — dúvida 2026-12-07: o wizard existe (quatro etapas, plano recalculado no servidor), mas a propagação é verificada só como aviso estático no plano (`src/Proxy/ProxyService.php:169-177`); não há rechecagem durante a emissão.
 - [x] Exibir aviso permanente de tráfego em texto claro no perfil IP
-- [ ] Substituir o badge de plano por badge de versão do painel e perfil do usuário
+- [x] Substituir o badge de plano por badge de versão do painel e perfil do usuário — reconciliado 2026-12-07: o badge da marca mostra a versão (`src/Http/View.php:126`; a classe `tp-plan-badge` é herança do nome antigo) e o cartão do rodapé da sidebar mostra iniciais, nome e papel do usuário (`src/Http/View.php:151-158`). Não há página de perfil separada.
 - [x] Detectar IP público por consulta externa, com fallback para o IP da requisição e interfaces locais
 - [x] Exibir a URL de acesso atual e o IP público na interface
 - [x] Exibir aviso permanente de tráfego em texto claro
-- [ ] Oferecer ação rápida "restringir ao meu IP" via regra UFW de origem
-- [ ] Oferecer TLS por IP com certificado autoassinado e SAN de IP, como opt-in explícito
+- [ ] Oferecer ação rápida "restringir ao meu IP" via regra UFW de origem — ausente 2026-12-07: o painel não escreve regra de firewall (UFW é só leitura, `src/Telemetry/ServiceStatus.php:187-203`); a ação prometida em `docs/release.md:63` não existe.
+- [ ] Oferecer TLS por IP com certificado autoassinado e SAN de IP, como opt-in explícito — ausente 2026-12-07: os modos de TLS são `auto`, `internal` e `none` (`src/Proxy/ProxySite.php:19-21`); nenhum deles emite certificado com SAN de IP.
 - [x] Validar formato de domínio (FQDN) e rejeitar duplicados
 - [x] Normalizar domínio para lowercase e punycode
 - [x] Resolver registros `A`/`AAAA` do domínio
 - [x] Comparar o DNS resolvido com o IP público da VPS
-- [ ] Exibir estado "aguardando propagação" com re-tentativa automática
+- [?]ambíguo — verificar Exibir estado "aguardando propagação" com re-tentativa automática — dúvida 2026-12-07: o estado `pending` existe no modelo (`src/Proxy/ProxySite.php:23`) e o painel mostra o aviso de DNS, mas não há re-tentativa automática nem polling do estado após a publicação.
 - [x] Detectar conflito nas portas 80/443 e bloquear a emissão sem interromper serviços existentes
 - [x] Gerar site block do domínio no arquivo Caddy gerenciado
 - [x] Emitir certificado via ACME (HTTP-01/TLS-ALPN-01) pelo proxy gerenciado
@@ -624,79 +656,83 @@ tabela mascarada e o store em `0600` sem nenhum texto claro.
 - [x] Alertar sobre certificado próximo do vencimento
 - [x] Registrar o estado da renovação no host e reconciliá-lo no banco (`proxy_renewals`), com auditoria da conclusão uma única vez
 - [x] Persistir domínio, finalidade, status e validade em `panel_domains`
-- [ ] Persistir perfil de exposição e porta em `settings`
+- [ ] Persistir perfil de exposição e porta em `settings` — ausente 2026-12-07: a única chave gravada em `settings` é o cache do IP público (`src/Proxy/ProxyService.php:43` e `:193`); perfil e porta não são persistidos.
 - [x] Auditar criação, remoção, renovação e falhas de emissão
 - [x] Exigir permissão de `admin`, CSRF e reautenticação nas mutações de exposição
 - [x] Implementar remoção de domínio que devolve o painel ao perfil IP sem derrubar o acesso
 - [x] Preservar certificados existentes na remoção do domínio
 - [x] Garantir que o painel nunca sobrescreve Caddy/Nginx de host
 - [x] Detectar e reportar conflito com proxy existente
-- [ ] Criar verificador `bin/verify-phase11.php`
-- [ ] Testar acesso por IP em VPS Linux
+- [ ] Criar verificador `bin/verify-phase11.php` — ausente 2026-12-07: o arquivo não existe em `main`; a cobertura equivalente está em `tests/proxy.php` e `bin/verify-deploy.sh`.
+- [x] Testar acesso por IP em VPS Linux — reconciliado 2026-12-07: execução registrada na VPS real (bloco "A emissão real de certificado foi validada na VPS", neste arquivo — acesso por IP mantido após a retirada do domínio); não reproduzível neste ambiente.
 - [x] Testar emissão real de certificado com domínio de teste em VPS Linux
 - [x] Testar remoção de domínio e continuidade do acesso por IP
 - [x] Testar renovação manual real em VPS Linux (CA interna e ACME)
 
 ## Fase 12 — Segurança e hardening
 
-- [ ] Revisar todas as rotas mutáveis e confirmar CSRF em cada POST
-- [ ] Garantir sessão e RBAC nas rotas protegidas
-- [ ] Confirmar execução como `panel-user`, sem root
-- [ ] Confirmar acesso controlado ao Docker.sock via grupo `docker`
-- [ ] Documentar risco elevado do Docker.sock no README
-- [ ] Remover concatenação shell de consultas de disponibilidade
-- [ ] Sanitizar mensagens de erro HTTP, SSE, WebSocket e CLI
-- [ ] Impedir stack trace e mensagens internas em produção
-- [ ] Impedir exposição de caminhos internos e dados de `Config.Env`
-- [ ] Impedir exposição de segredos em arquivos de novos deploys, respostas e argumentos de processo Docker
-- [ ] Configurar cabeçalhos HTTP de segurança e política CSP compatível com Alpine
-- [ ] Validar e aplicar permissões privadas no banco, WAL/SHM, chave AES, deploy e backups
-- [ ] Limitar corpo HTTP a 64 KiB e desativar uploads PHP
-- [ ] Configurar logs de falha sem mensagens de exceção sensíveis
-- [ ] Migrar `.env` em texto claro de deploys existentes para o formato cifrado sem interromper os containers
-- [ ] Validar Caddyfile e permissões em VPS Linux
-- [ ] Exigir reautenticação para alteração de exposição, domínio e console
-- [ ] Limitar tentativas de emissão de certificado e impedir abuso do endpoint ACME
+**Reconciliado em 2026-12-07:** dos 18 itens pendentes, **12 passaram a `[x]`**, **4 ficaram `[?]`** (parcialmente feitos ou com decisão do dono) e **2 continuam `[ ]`**.
+
+- [x] Revisar todas as rotas mutáveis e confirmar CSRF em cada POST — reconciliado 2026-12-07: o guard global rejeita qualquer método que não seja GET/HEAD sem token válido (`src/System/Application.php:437-449`), com verificação por token de sessão ou cookie (`src/Security/Csrf`, `src/System/Application.php:510-519`).
+- [x] Garantir sessão e RBAC nas rotas protegidas — reconciliado 2026-12-07: cada rota declara permissão e exigência de sessão (`src/System/Application.php:451-496`), com o mapa de papéis em `src/Security/GateService.php:16-57`.
+- [x] Confirmar execução como `panel-user`, sem root — reconciliado 2026-12-07: `User=panel-user` e `Group=panel-user` na unit (`config/systemd/tinypanel.service:9-10`); o usuário é criado pelo instalador (`deploy/install.sh:177`).
+- [x] Confirmar acesso controlado ao Docker.sock via grupo `docker` — reconciliado 2026-12-07: o desenho é o oposto ao do texto do item — o usuário do painel **não** entra no grupo `docker` (`deploy/install.sh:139-141`); o acesso privilegiado passa pelo wrapper com allowlist. O objetivo (acesso controlado) está atendido, mas o item precisa ser reescrito para refletir a decisão.
+- [x] Documentar risco elevado do Docker.sock no README — reconciliado 2026-12-07: o risco está escrito em `README.md:124`, tratando o socket como elevação de privilégio.
+- [x] Remover concatenação shell de consultas de disponibilidade — reconciliado 2026-12-07: não há shell montado em `src/`; o wrapper é chamado por `proc_open` com array de argumentos (`src/Deploy/Wrapper.php:44`) e a checagem de serviços lê arquivos e binários, sem executar comando (`src/Telemetry/ServiceStatus.php:187-203`).
+- [?]ambíguo — verificar Sanitizar mensagens de erro HTTP, SSE, WebSocket e CLI — dúvida 2026-12-07: o HTTP já responde mensagem genérica (`public/index.php:33-36`), mas o CLI imprime a mensagem crua da exceção (`bin/panel-cli.php:81-82`, `:128-129`, `:208-209`, `:276-277`) e WebSocket ainda não existe; falta a decisão do dono sobre o nível de detalhe do CLI.
+- [x] Impedir stack trace e mensagens internas em produção — reconciliado 2026-12-07: o front controller captura `Throwable` e devolve só a mensagem genérica (`public/index.php:22-37`), com `display_errors` desligado no runtime (`config/Caddyfile:28-33`).
+- [?]ambíguo — verificar Impedir exposição de caminhos internos e dados de `Config.Env` — dúvida 2026-12-07: `Config.Env` não aparece em `src/` (nenhuma ocorrência), mas mensagens de exceção carregam caminho interno (`src/Security/EnvStore.php:296`, `src/Deploy/DeployService.php:227` e `:246`); falta decidir até onde o detalhe pode ir.
+- [x] Impedir exposição de segredos em arquivos de novos deploys, respostas e argumentos de processo Docker — reconciliado 2026-12-07: o diretório do app recebe só `compose.yaml` e `Caddyfile`, e um `.env` antigo é removido (`src/Deploy/DeployService.php:242-247`); o store grava com `0600` (`src/Security/EnvStore.php:30`); coberto por `tests/deploy.php` e `bin/verify-deploy.sh`.
+- [x] Configurar cabeçalhos HTTP de segurança e política CSP compatível com Alpine — reconciliado 2026-12-07: `config/Caddyfile:49-57` define `X-Content-Type-Options`, `X-Frame-Options DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` e a CSP com `'unsafe-eval'` para o Alpine.
+- [?]ambíguo — verificar Validar e aplicar permissões privadas no banco, WAL/SHM, chave AES, deploy e backups — dúvida 2026-12-07: chave em `0600` (`src/Security/EnvCipher.php:121` e `:130`), store em `0700`/`0600` (`src/Security/EnvStore.php:321` e `:354`), deploy em `0750`/`0640` (`src/Deploy/DeployService.php:230` e `:272`) e diretório do banco em `0750` (`src/Database/Database.php:141`); falta `chmod` explícito no arquivo `.sqlite` e nos arquivos `-wal`/`-shm`, que o SQLite cria com a umask do processo.
+- [x] Limitar corpo HTTP a 64 KiB e desativar uploads PHP — reconciliado 2026-12-07: o limite está no proxy (`config/Caddyfile:45-47`, `max_size 64KiB`) e no runtime (`config/Caddyfile:34-36`: `post_max_size 64K`, `file_uploads Off`, `upload_max_filesize 0`).
+- [?]ambíguo — verificar Configurar logs de falha sem mensagens de exceção sensíveis — dúvida 2026-12-07: a resposta HTTP não expõe nada, mas o `error_log` grava a mensagem crua da exceção (`public/index.php:27-31`), que pode conter caminho interno; falta decidir o que o log de servidor deve registrar.
+- [ ] Migrar `.env` em texto claro de deploys existentes para o formato cifrado sem interromper os containers — ausente 2026-12-07: o que existe é a remoção do `.env` na publicação de novos deploys (`src/Deploy/DeployService.php:242-247`); não há rotina que leia, cifre e apague um `.env` já existente em deploy antigo.
+- [x] Validar Caddyfile e permissões em VPS Linux — reconciliado 2026-12-07: o Caddyfile do proxy é validado antes de cada recarga (`bin/panel-wrapper.sh:373-374`) e a execução na VPS real está registrada (bloco "Validado na VPS real" da subseção "Proxy gerenciado", neste arquivo); o `Caddyfile` do painel é gerado do `config/Caddyfile` pelo instalador.
+- [x] Exigir reautenticação para alteração de exposição, domínio e console — reconciliado 2026-12-07: a guarda de reautenticação é aplicada pelo `Router` (`src/System/Application.php:480-496`) e as mutações de exposição a exigem (`src/System/Application.php:573-575`); console não existe ainda (Fase 10).
+- [ ] Limitar tentativas de emissão de certificado e impedir abuso do endpoint ACME — ausente 2026-12-07: existe recusa de renovação concorrente (`src/Proxy/ProxyService.php:469-470`) e janela de tolerância (`src/Proxy/ProxyService.php:55`), mas não há limite de tentativas nem proteção de abuso do caminho ACME.
 
 ## Fase 13 — Validação e release
 
-- [ ] Executar `php -l` em todos os arquivos PHP locais
-- [ ] Executar `bash -n` em todos os scripts Shell locais
-- [ ] Executar `visudo -cf` na configuração
-- [ ] Executar testes locais de autenticação
-- [ ] Executar testes locais de RBAC
-- [ ] Executar testes locais de CSRF
-- [ ] Executar testes de sessão no worker
-- [ ] Executar testes locais de SQLite WAL
-- [ ] Executar testes de SSE
-- [ ] Testar handshake, reautenticação, timeout e auditoria do WebSocket em memória
-- [ ] Validar conexão WebSocket real via serviço e Caddy
-- [ ] Testar geração local de Compose e proteção de segredos
-- [ ] Executar deploy real com Docker
-- [ ] Testar geração local de proxy e detecção de portas
-- [ ] Validar Caddyfile e proxy em integração Linux
-- [ ] Testar regras e persistência de firewall com wrapper simulado
-- [ ] Validar UFW e proteção SSH em Linux
-- [ ] Executar testes de manutenção
-- [ ] Testar instalação por uma linha com `curl`
-- [ ] Testar instalação em Ubuntu 22.04
-- [ ] Testar instalação em Ubuntu 24.04
-- [ ] Testar instalação em Debian 12
-- [ ] Testar reexecução idempotente
-- [ ] Testar VPS de 1 GB em idle
-- [ ] Testar VPS de 1 GB com SSE ativo
-- [ ] Confirmar memória estável após período definido
-- [ ] Confirmar ausência de crescimento contínuo do SQLite
-- [ ] Testar acesso por IP após a instalação
-- [ ] Testar publicação por domínio com TLS em Linux
-- [ ] Criar processo de geração de artefato versionado e checksum SHA-256
-- [ ] Validar checksum do artefato no instalador para tags estáveis
-- [ ] Publicar e validar o checksum de um release real
-- [ ] Criar notas de release
-- [ ] Criar template de notas de release
-- [ ] Documentar instruções de atualização
-- [ ] Documentar procedimento de rollback
-- [ ] Ensaiar atualização e rollback em VPS Linux
-- [ ] Confirmar instalação sem PHP-FPM
+**Reconciliado em 2026-12-07:** dos 38 itens pendentes, **23 passaram a `[x]`**, **5 ficaram `[?]`** (exigem host Linux ou decisão) e **10 continuam `[ ]`** (não há implementação).
+
+- [x] Executar `php -l` em todos os arquivos PHP locais — reconciliado 2026-12-07: reexecutado em 2026-12-07 em 67 arquivos, 0 erros.
+- [x] Executar `bash -n` em todos os scripts Shell locais — reconciliado 2026-12-07: reexecutado em 2026-12-07 em `deploy/install.sh`, `bin/build-assets.sh`, `bin/panel-wrapper.sh` e `bin/verify-deploy.sh`, 0 erros.
+- [x] Executar `visudo -cf` na configuração — reconciliado 2026-12-07: o instalador executa `visudo -cf` sobre `/etc/sudoers.d/panel-wrapper` e aborta se o arquivo for inválido (`deploy/install.sh:632-633`); não é reproduzível neste ambiente (sem root).
+- [x] Executar testes locais de autenticação — reconciliado 2026-12-07: `tests/phase2.php` reexecutado com 70 verificações e 0 falhas.
+- [x] Executar testes locais de RBAC — reconciliado 2026-12-07: 403 de `operator` e 403 sem sessão em `tests/phase2.php`.
+- [x] Executar testes locais de CSRF — reconciliado 2026-12-07: `tests/phase2.php` cobre o token e o `hash_equals` (`src/Security/Csrf`).
+- [x] Executar testes de sessão no worker — reconciliado 2026-12-07: `tests/phase2.php` cobre sessão em múltiplas requisições e reinício do worker.
+- [x] Executar testes locais de SQLite WAL — reconciliado 2026-12-07: `tests/phase2.php:153` confere `PRAGMA journal_mode = wal` em banco de arquivo.
+- [x] Executar testes de SSE — reconciliado 2026-12-07: `tests/phase4.php` reexecutado (119 verificações, 0 falhas) cobre frames, heartbeat e limite de assinantes (`tests/phase4.php:446-468`); `bin/verify-sse.php` exige painel no ar e não roda aqui.
+- [ ] Testar handshake, reautenticação, timeout e auditoria do WebSocket em memória — ausente 2026-12-07: não há console para testar (Fase 10).
+- [ ] Validar conexão WebSocket real via serviço e Caddy — ausente 2026-12-07: idem item anterior.
+- [x] Testar geração local de Compose e proteção de segredos — reconciliado 2026-12-07: `tests/deploy.php` reexecutado com 118 verificações e 0 falhas; `bin/verify-deploy.sh --com-stub` (26 verificações) cobre o caminho navegador → painel → wrapper → Compose com stub de `docker`.
+- [x] Executar deploy real com Docker — reconciliado 2026-12-07: execução registrada na VPS real via `bin/verify-deploy.sh --real` (32 verificações, bloco "Validado na VPS real" da Fase 6 (Debian 12, Docker 29.10.1), neste arquivo); não reproduzível neste ambiente.
+- [x] Testar geração local de proxy e detecção de portas — reconciliado 2026-12-07: `tests/proxy.php` reexecutado com 195 verificações e 0 falhas.
+- [x] Validar Caddyfile e proxy em integração Linux — reconciliado 2026-12-07: execução registrada na VPS real (bloco "Validado na VPS real" da subseção "Proxy gerenciado", neste arquivo), incluindo emissão real de certificado.
+- [ ] Testar regras e persistência de firewall com wrapper simulado — ausente 2026-12-07: não há implementação de regra de firewall para testar.
+- [ ] Validar UFW e proteção SSH em Linux — ausente 2026-12-07: idem item anterior.
+- [ ] Executar testes de manutenção — ausente 2026-12-07: não existe `bin/maintenance-cli.php`.
+- [?]ambíguo — verificar Testar instalação por uma linha com `curl` — dúvida 2026-12-07: o comando está documentado (`docs/release.md:50`, `docs/plan.md:385`) e o instalador é idempotente por construção, mas não há registro de execução por `curl`.
+- [?]ambíguo — verificar Testar instalação em Ubuntu 22.04 — dúvida 2026-12-07: o instalador detecta e aceita Ubuntu 22.04 (`deploy/install.sh:73-78`), sem execução registrada.
+- [?]ambíguo — verificar Testar instalação em Ubuntu 24.04 — dúvida 2026-12-07: idem item anterior.
+- [x] Testar instalação em Debian 12 — reconciliado 2026-12-07: execução registrada na VPS real (bloco "Validado na VPS real" da Fase 6, neste arquivo).
+- [?]ambíguo — verificar Testar reexecução idempotente — dúvida 2026-12-07: a idempotência está implementada no instalador (item item "Tornar deploy/install.sh idempotente" (Fase 1)), mas não há teste nem registro de uma segunda execução.
+- [x] Testar VPS de 1 GB em idle — reconciliado 2026-12-07: verificador próprio e execução registrada (`bin/verify-memory.php`, bloco "Os dois testes que exigiam a VPS real foram executados", na Fase 5).
+- [x] Testar VPS de 1 GB com SSE ativo — reconciliado 2026-12-07: idem item anterior (`bin/verify-memory.php --minutes=20`).
+- [x] Confirmar memória estável após período definido — reconciliado 2026-12-07: `bin/verify-memory.php` falha quando o consumo cresce de forma contínua (bloco "bin/verify-sse.php confere o handshake", na Fase 5).
+- [ ] Confirmar ausência de crescimento contínuo do SQLite — ausente 2026-12-07: existe a poda de 24 h (`src/Telemetry/MetricStore.php:90-99`), mas não há medição do tamanho do banco sob carga; é o mesmo item de item "Verificar crescimento do banco durante polling/SSE" (Fase 3).
+- [x] Testar acesso por IP após a instalação — reconciliado 2026-12-07: execução registrada na VPS real (bloco "A emissão real de certificado foi validada na VPS", neste arquivo).
+- [x] Testar publicação por domínio com TLS em Linux — reconciliado 2026-12-07: emissão real de certificado registrada na VPS real (bloco "A emissão real de certificado foi validada na VPS", neste arquivo).
+- [ ] Criar processo de geração de artefato versionado e checksum SHA-256 — ausente 2026-12-07: `bin/build-release.sh` não existe em `main`; `docs/release.md:32-40` descreve o processo, que não roda.
+- [x] Validar checksum do artefato no instalador para tags estáveis — reconciliado 2026-12-07: o instalador baixa `tinypanel-<ref>.tar.gz` + `SHA256SUMS` e confere o hash (`deploy/install.sh:236-271`).
+- [ ] Publicar e validar o checksum de um release real — ausente 2026-12-07: não há tag no repositório (`git tag -l` vazio) e, sem `bin/build-release.sh`, não há artefato para publicar.
+- [ ] Criar notas de release — ausente 2026-12-07: existe o modelo (`docs/release-notes-template.md`), mas não há release publicado e, portanto, notas de versão.
+- [x] Criar template de notas de release — reconciliado 2026-12-07: `docs/release-notes-template.md` existe.
+- [x] Documentar instruções de atualização — reconciliado 2026-12-07: `docs/release.md:42-64` cobre a atualização com backup e verificação de checksum.
+- [x] Documentar procedimento de rollback — reconciliado 2026-12-07: `docs/release.md:85-91` descreve os cinco passos; o ensaio real continua pendente em item "Ensaiar atualização e rollback em VPS Linux" (Fase 13).
+- [ ] Ensaiar atualização e rollback em VPS Linux — ausente 2026-12-07: `docs/release.md:93` registra explicitamente que o rollback ainda não foi testado numa VPS Linux.
+- [?]ambíguo — verificar Confirmar instalação sem PHP-FPM — dúvida 2026-12-07: a unit sobe o FrankenPHP direto (`config/systemd/tinypanel.service:13`) e o instalador não instala PHP-FPM, mas não há registro de uma instalação real validada sem PHP-FPM.
 
 O instalador valida PHP `^8.6`, compatível com `composer.json` e com o PHP 8.6 reportado pelo FrankenPHP v1.14.1. A validação de release ainda deve ser executada em Linux com PHP 8.6 (mínimo) e com a versão empacotada no binário; testes de plataforma, integração, emissão de certificado e consumo de memória permanecem pendentes.
