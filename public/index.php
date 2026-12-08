@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 use Panel\Http\Request;
 use Panel\Http\Response;
+use Panel\Support\Failure;
 
 /** @var \Panel\System\Application $application */
 $application = require dirname(__DIR__) . '/src/bootstrap.php';
@@ -23,12 +24,10 @@ $handler = static function () use ($application): void {
     try {
         $response = $application->handle(Request::capture());
     } catch (Throwable $exception) {
-        // Nunca expor stack trace, caminho interno ou detalhe de exceção.
-        error_log(sprintf(
-            'TinyPanel: falha ao processar requisição (%s): %s',
-            $exception::class,
-            $exception->getMessage()
-        ));
+        // O detalhe da falha vai para o log do servidor — é de lá que o
+        // administrador entende o que aconteceu. A resposta é genérica: ela
+        // nunca carrega stack trace, caminho interno ou segredo.
+        Failure::report($exception, 'falha ao processar requisição');
 
         $response = Response::json(
             ['status' => 'error', 'message' => 'Falha interna ao processar a requisição.'],

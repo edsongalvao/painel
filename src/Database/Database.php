@@ -14,6 +14,26 @@ namespace Panel\Database;
  */
 final class Database
 {
+    /**
+     * Permissão do arquivo de banco: só o dono lê e escreve.
+     *
+     * O mesmo alvo vale para o `-wal` e o `-shm`: eles são arquivos do
+     * mesmo banco e carregam o mesmo dado.
+     */
+    public const FILE_MODE = 0600;
+
+    /** Permissão do diretório do banco: o dono e o grupo do painel. */
+    public const DIRECTORY_MODE = 0750;
+
+    /**
+     * A umask que faz um arquivo criado pelo SQLite nascer privado.
+     *
+     * O SQLite cria o arquivo do banco, o `-wal` e o `-shm` com a umask do
+     * processo: sem esta janela restritiva, eles nasceriam legíveis pelo
+     * grupo e pelos outros.
+     */
+    private const FILE_UMASK = 0077;
+
     private ?\PDO $pdo = null;
 
     private bool $migrated = false;
@@ -121,9 +141,40 @@ final class Database
             return;
         }
 
-        (new Migrator($this))->migrate();
+        // A migração é a primeira escrita do banco: é nela que o SQLite
+        // cria o `-wal` e o `-shm`. A janela de umask restritiva garante
+        // que eles nasçam privados.
+        $previousUmask = umask(self::FILE_UMASK);
+
+        try {
+            (new Migrator($this))->migrate();
+        } finally {
+            umask($previousUmask);
+        }
+
+        $this->restrictPermissions();
 
         $this->migrated = true;
+    }
+
+    /**
+     * Restringe o arquivo do banco e os arquivos auxiliares.
+     *
+     * O `-wal` e o `-shm` já nascem dentro da janela de umask restritiva;
+     * o chmod cobre o caso de um banco que existia antes, criado com uma
+     * umask mais aberta.
+     */
+    public function restrictPermissions(): void
+    {
+        if ($this->memory) {
+            return;
+        }
+
+        foreach ([$this->path, $this->path . '-wal', $this->path . '-shm'] as $file) {
+            if (is_file($file)) {
+                @chmod($file, self::FILE_MODE);
+            }
+        }
     }
 
     public function schemaVersion(): int
@@ -138,24 +189,37 @@ final class Database
         if (!$this->memory) {
             $directory = dirname($this->path);
 
-            if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
+            if (!is_dir($directory) && !@mkdir($directory, self::DIRECTORY_MODE, true) && !is_dir($directory)) {
                 throw new \RuntimeException('Não foi possível criar o diretório do banco: ' . $directory);
             }
+
+            @chmod($directory, self::DIRECTORY_MODE);
         }
 
-        $pdo = new \PDO($dsn, null, null, [
-            \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
-            \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
-            \PDO::ATTR_EMULATE_PREPARES => false,
-            \PDO::ATTR_STRINGIFY_FETCHES => false,
-        ]);
+        // O SQLite cria o arquivo do banco — e os arquivos `-wal` e `-shm` —
+        // com a umask do processo. A janela restritiva garante que eles
+        // nasçam privados.
+        $previousUmask = umask(self::FILE_UMASK);
 
-        // WAL mode: leitores não bloqueiam o escritor e o escritor não bloqueia
-        // os leitores. Em bancos em memória o journal_mode é ignorado.
-        $pdo->exec('PRAGMA journal_mode = WAL');
-        $pdo->exec('PRAGMA synchronous = NORMAL');
-        $pdo->exec('PRAGMA busy_timeout = 5000');
-        $pdo->exec('PRAGMA foreign_keys = ON');
+        try {
+            $pdo = new \PDO($dsn, null, null, [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
+                \PDO::ATTR_EMULATE_PREPARES => false,
+                \PDO::ATTR_STRINGIFY_FETCHES => false,
+            ]);
+
+            // WAL mode: leitores não bloqueiam o escritor e o escritor não bloqueia
+            // os leitores. Em bancos em memória o journal_mode é ignorado.
+            $pdo->exec('PRAGMA journal_mode = WAL');
+            $pdo->exec('PRAGMA synchronous = NORMAL');
+            $pdo->exec('PRAGMA busy_timeout = 5000');
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        } finally {
+            umask($previousUmask);
+        }
+
+        $this->restrictPermissions();
 
         return $pdo;
     }

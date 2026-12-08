@@ -392,7 +392,7 @@ renewal_state_file() {
 # direto, sem passar pelo wrapper.
 write_renewal_state() {
     local domain="$1" status="$2" message="$3" expires_at="$4" started_at="$5"
-    local file temporary
+    local file temporary group
 
     file="$(renewal_state_file "$domain")"
     temporary="${file}.tmp"
@@ -408,7 +408,17 @@ write_renewal_state() {
         printf 'message=%s\n' "$message"
     } > "$temporary"
 
-    chmod 0644 "$temporary"
+    # O arquivo é lido pelo painel: ele fica legível pelo grupo do diretório
+    # de estado — e por mais ninguém. O wrapper roda como root, então o
+    # arquivo nasce com o dono root e precisa do grupo trocado.
+    chmod 0640 "$temporary"
+
+    group="$(stat -c %G "${PANEL_PROXY_STATE_DIR}" 2>/dev/null || true)"
+
+    if [ -n "$group" ]; then
+        chgrp "$group" "$temporary" 2>/dev/null || true
+    fi
+
     mv "$temporary" "$file"
 }
 
@@ -574,10 +584,16 @@ run_proxy_renew_worker() {
 
     mkdir -p "${PANEL_PROXY_STATE_DIR}" "$backup_root" 2>/dev/null || true
 
+    # O backup do certificado anterior é material de TLS: ele fica somente
+    # para o root, que é quem o restaura. O `mkdir` usa a umask do
+    # processo, então a permissão é aplicada depois.
+    chmod 0700 "$backup_root" 2>/dev/null || true
+
     # O lock impede duas renovações ao mesmo tempo: elas disputariam o
     # mesmo backup e o mesmo reinício do proxy.
     if command -v flock >/dev/null 2>&1; then
         exec 9>"${PANEL_PROXY_STATE_DIR}/renew.lock"
+        chmod 0640 "${PANEL_PROXY_STATE_DIR}/renew.lock" 2>/dev/null || true
 
         if ! flock -n 9; then
             write_renewal_state "$domain" "failed" "já existe uma renovação em andamento neste host" "" "$started_at"
@@ -590,6 +606,7 @@ run_proxy_renew_worker() {
     # guardadas: um mesmo domínio pode ter mais de uma.
     rm -rf "$backup"
     mkdir -p "$backup"
+    chmod 0700 "$backup" 2>/dev/null || true
 
     local manifest="${backup}/.manifest"
     : > "$manifest"

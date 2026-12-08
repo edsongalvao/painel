@@ -26,6 +26,7 @@ use Panel\Proxy\ManagedCaddyfile;
 use Panel\Security\EnvCipher;
 use Panel\Security\EnvStore;
 use Panel\Security\GateService;
+use Panel\Support\Failure;
 use Panel\System\Application;
 
 $panelDir = dirname(__DIR__);
@@ -37,10 +38,20 @@ $command = $argv[1] ?? '';
 $options = parseOptions(array_slice($argv, 2));
 
 $fail = static function (string $message): never {
-    fwrite(STDERR, 'Erro: ' . $message . PHP_EOL);
+    // A mensagem exibida é higienizada: a saída do CLI sai do painel e
+    // pode acabar colada em um chamado ou em um log de pipeline.
+    fwrite(STDERR, 'Erro: ' . Failure::message($message) . PHP_EOL);
 
     exit(1);
 };
+
+// Nenhuma falha sai do CLI com stack trace: o detalhe vai para o log do
+// servidor e o terminal recebe a mensagem higienizada.
+set_exception_handler(static function (\Throwable $exception): void {
+    fwrite(STDERR, 'Erro: ' . Failure::report($exception, 'CLI') . PHP_EOL);
+
+    exit(1);
+});
 
 $generatePassword = static function (): string {
     // random_bytes: o modo Worker não reinicializa os geradores legados.
@@ -79,7 +90,7 @@ switch ($command) {
         try {
             $user = $application->auth()->createUser($email, $name, $password, $role);
         } catch (\Throwable $exception) {
-            $fail($exception->getMessage());
+            $fail(Failure::report($exception, 'CLI: user:create'));
         }
 
         printf("Usuário criado: %s (%s) — papel %s\n", $user['email'], $user['name'], $user['role']);
@@ -126,7 +137,7 @@ switch ($command) {
         try {
             $application->auth()->updatePassword((int) $user['id'], $password, 'cli');
         } catch (\Throwable $exception) {
-            $fail($exception->getMessage());
+            $fail(Failure::report($exception, 'CLI: user:password'));
         }
 
         printf("Senha alterada para %s. As sessões existentes foram encerradas.\n", $email);
@@ -206,7 +217,7 @@ switch ($command) {
         try {
             $application->envStore()->set($name, $value);
         } catch (\Throwable $exception) {
-            $fail($exception->getMessage());
+            $fail(Failure::report($exception, 'CLI: env:set'));
         }
 
         printf("Variável %s gravada cifrada (AES-256-GCM).\n", $name);
@@ -274,7 +285,7 @@ switch ($command) {
             // justamente o caminho de atualização de uma instalação viva.
             $caddyfile->write($application->proxyService()->sites());
         } catch (\Throwable $exception) {
-            $fail($exception->getMessage());
+            $fail(Failure::report($exception, 'CLI: proxy:init'));
         }
 
         printf("Configuração do proxy gerenciado pronta em %s.\n", $caddyfile->path());

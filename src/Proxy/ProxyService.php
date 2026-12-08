@@ -6,6 +6,7 @@ namespace Panel\Proxy;
 
 use Panel\Database\Database;
 use Panel\Deploy\ComposeBuilder;
+use Panel\Support\Sanitizer;
 
 /**
  * Publicação de domínios pelo proxy gerenciado.
@@ -616,7 +617,11 @@ final class ProxyService
                 $expiresAt = $state->expiresAt;
             } else {
                 $status = RenewalState::STATUS_FAILED;
-                $message = $state->message ?? 'Não foi possível renovar o certificado.';
+                // A mensagem vem do host: ela é higienizada antes de ser
+                // guardada, porque volta para a tela e para a auditoria.
+                $message = $state->message !== null
+                    ? Sanitizer::display($state->message)
+                    : 'Não foi possível renovar o certificado.';
             }
 
             $now = gmdate('Y-m-d H:i:s');
@@ -866,8 +871,8 @@ final class ProxyService
     /**
      * Reduz a saída do wrapper a uma linha que o administrador possa ler.
      *
-     * A saída do proxy não tem segredo, mas pode ter caminho interno e texto
-     * demais para a tela.
+     * A saída do proxy não tem segredo, mas cita caminho do host: o que
+     * sobra é o texto sem caminho, sem escape e sem tamanho demais.
      */
     private function scrub(string $text): string
     {
@@ -883,6 +888,6 @@ final class ProxyService
             return 'o proxy encerrou com erro.';
         }
 
-        return mb_substr($last, 0, 200);
+        return mb_substr(Sanitizer::scrub($last), 0, 200);
     }
 }

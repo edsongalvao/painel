@@ -6,6 +6,7 @@ namespace Panel\Deploy;
 
 use Panel\Database\Database;
 use Panel\Security\EnvStore;
+use Panel\Support\Sanitizer;
 
 /**
  * Execução do deploy de uma aplicação.
@@ -29,7 +30,7 @@ final class DeployService
     public const DEPLOY_TIMEOUT = 300;
 
     /** Máscara que substitui um valor de variável em qualquer texto de saída. */
-    public const REDACTED = '[oculto]';
+    public const REDACTED = Sanitizer::SECRET_PLACEHOLDER;
 
     public function __construct(
         private readonly Database $database,
@@ -283,22 +284,14 @@ final class DeployService
     /**
      * Troca qualquer valor de variável pelo texto de máscara.
      *
-     * A saída do Docker Compose pode repetir o valor em mensagens de erro.
-     * Ela nunca é guardada nem devolvida com o segredo à vista.
+     * A saída do Docker Compose pode repetir o valor em mensagens de erro,
+     * e ela cita caminhos do host. O valor nunca é guardado nem devolvido
+     * com o segredo à vista, e o caminho interno nunca chega à tela.
      *
      * @param array<string, string> $values
      */
     private function scrub(string $text, array $values): string
     {
-        foreach ($values as $value) {
-            if ($value === '') {
-                continue;
-            }
-
-            $text = str_replace($value, self::REDACTED, $text);
-            $text = str_replace(base64_encode($value), self::REDACTED, $text);
-        }
-
-        return $text;
+        return Sanitizer::scrub($text, array_values($values));
     }
 }

@@ -482,9 +482,18 @@ create_initial_admin() {
 
     ADMIN_EMAIL="$email"
     ADMIN_PASSWORD="$(printf '%s\n' "$output" | awk -F': ' '/^Senha gerada: / { print $2 }')"
+}
 
-    # O banco e seus arquivos auxiliares ficam restritos ao usuário do painel.
+# O banco e seus arquivos auxiliares ficam restritos ao usuário do painel.
+#
+# A permissão é aplicada em toda instalação — inclusive na atualização, em
+# que a conta administrativa já existe e a criação dela é pulada: é
+# exatamente na atualização que um banco criado com uma umask mais aberta
+# precisa ser fechado.
+restrict_data_permissions() {
     chmod 0600 "$PANEL_DIR/data"/panel.sqlite* 2>/dev/null || true
+    chmod 0700 "$PANEL_DIR/data/env" 2>/dev/null || true
+    chmod 0600 "$PANEL_DIR/data/env"/* 2>/dev/null || true
 }
 
 stop_panel_service() {
@@ -713,6 +722,7 @@ main() {
     download_frankenphp
     install_composer_dependencies
     create_initial_admin
+    restrict_data_permissions
     stop_panel_service
     check_panel_port
     report_tls_ports

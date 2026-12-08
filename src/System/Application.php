@@ -34,6 +34,7 @@ use Panel\Security\Csrf;
 use Panel\Security\GateService;
 use Panel\Security\Reauth;
 use Panel\Security\SessionManager;
+use Panel\Support\Sanitizer;
 use Panel\Telemetry\MetricStore;
 use Panel\Security\EnvCipher;
 use Panel\Security\EnvStore;
@@ -139,6 +140,8 @@ final class Application
     ): self {
         $config = Config::fromEnvironment($panelDir);
 
+        self::registerInternalPaths($config);
+
         $database = new Database($config->databasePath());
         $database->migrate();
 
@@ -200,6 +203,8 @@ final class Application
     ): self {
         $config = Config::fromEnvironment($panelDir);
 
+        self::registerInternalPaths($config);
+
         $database->migrate();
 
         $sessions = new SessionManager($database);
@@ -256,6 +261,27 @@ final class Application
     public static function useWorkerMode(): void
     {
         self::$workerMode = true;
+    }
+
+    /**
+     * Registra os caminhos internos da instalação.
+     *
+     * O sanitizador usa esta lista para não exibir caminho de instalação em
+     * nenhuma tela — mesmo quando a instalação está fora das raízes de
+     * sistema que ele conhece por conta própria.
+     */
+    private static function registerInternalPaths(Config $config): void
+    {
+        Sanitizer::registerPath($config->panelDir);
+        Sanitizer::registerPath($config->configDir);
+        Sanitizer::registerPath($config->dataDir);
+        Sanitizer::registerPath($config->publicDir);
+        Sanitizer::registerPath($config->appsDir());
+        Sanitizer::registerPath($config->envKeyPath());
+        Sanitizer::registerPath($config->envStorePath());
+        Sanitizer::registerPath($config->databasePath());
+        Sanitizer::registerPath($config->proxyCaddyfilePath());
+        Sanitizer::registerPath($config->proxyStorageRoot());
     }
 
     public static function isWorkerMode(): bool
@@ -708,7 +734,7 @@ final class Application
         } catch (\Throwable $exception) {
             $token = Csrf::generate();
 
-            return Response::html(View::setup($exception->getMessage(), $token), 422)
+            return Response::html(View::setup(Sanitizer::display($exception->getMessage()), $token), 422)
                 ->withAddedHeader('Set-Cookie', $this->guestCookieHeader($token));
         }
 
@@ -940,8 +966,10 @@ final class Application
             ['label' => 'Perfil', 'value' => $profile],
             ['label' => 'URL de acesso', 'value' => $accessUrl, 'copyable' => true],
             ['label' => 'Porta', 'value' => (string) $this->config->port],
-            ['label' => 'Diretório do painel', 'value' => $this->config->panelDir, 'copyable' => true],
-            ['label' => 'Configuração', 'value' => $this->config->configDir, 'copyable' => true],
+            // O caminho da instalação não é exposto: ele diz onde o painel
+            // está no host, e esta tela trata da exposição de rede.
+            ['label' => 'Diretório do painel', 'value' => Sanitizer::PATH_PLACEHOLDER],
+            ['label' => 'Configuração', 'value' => Sanitizer::PATH_PLACEHOLDER],
         ];
 
         $warning = '';
@@ -1097,7 +1125,7 @@ final class Application
             $content = $header
                 . '<div class="mt-6">'
                 . Pages::alert(
-                    'As variáveis cifradas não estão disponíveis: ' . $exception->getMessage(),
+                    'As variáveis cifradas não estão disponíveis: ' . Sanitizer::display($exception->getMessage()),
                     'danger'
                 )
                 . '</div>'
@@ -1215,7 +1243,7 @@ final class Application
             $store = $this->envStore();
             $store->set($name, $value);
         } catch (\Throwable $exception) {
-            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+            return Response::json(['status' => 'error', 'message' => Sanitizer::display($exception->getMessage())], 422);
         }
 
         $this->audit->record(
@@ -1386,7 +1414,7 @@ final class Application
         try {
             $plan = $service->plan($this->deployInput($request));
         } catch (DeployException $exception) {
-            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+            return Response::json(['status' => 'error', 'message' => Sanitizer::display($exception->getMessage())], 422);
         }
 
         return Response::json([
@@ -1407,7 +1435,7 @@ final class Application
             $plan = $service->plan($this->deployInput($request));
             $result = $service->apply($plan);
         } catch (DeployException $exception) {
-            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+            return Response::json(['status' => 'error', 'message' => Sanitizer::display($exception->getMessage())], 422);
         } catch (\Throwable) {
             return Response::json(
                 ['status' => 'error', 'message' => 'Falha inesperada na publicação da aplicação.'],
@@ -1475,7 +1503,7 @@ final class Application
         try {
             $plan = $service->plan($this->proxyInput($request));
         } catch (ProxyException $exception) {
-            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+            return Response::json(['status' => 'error', 'message' => Sanitizer::display($exception->getMessage())], 422);
         }
 
         return Response::json([
@@ -1504,7 +1532,7 @@ final class Application
                 $request->clientIp()
             );
 
-            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+            return Response::json(['status' => 'error', 'message' => Sanitizer::display($exception->getMessage())], 422);
         } catch (\Throwable) {
             return Response::json(
                 ['status' => 'error', 'message' => 'Falha inesperada na publicação do domínio.'],
@@ -1541,7 +1569,7 @@ final class Application
         try {
             $this->proxyService()->remove($domain);
         } catch (ProxyException $exception) {
-            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+            return Response::json(['status' => 'error', 'message' => Sanitizer::display($exception->getMessage())], 422);
         }
 
         $this->audit->record($this->user?->id, 'proxy.site.removed', $domain, $request->clientIp());
@@ -1584,7 +1612,7 @@ final class Application
                 ['action' => 'renew']
             );
 
-            return Response::json(['status' => 'error', 'message' => $exception->getMessage()], 422);
+            return Response::json(['status' => 'error', 'message' => Sanitizer::display($exception->getMessage())], 422);
         } catch (\Throwable) {
             return Response::json(
                 ['status' => 'error', 'message' => 'Falha inesperada na renovação do certificado.'],
@@ -1634,7 +1662,7 @@ final class Application
                 'started_at' => (string) $renewal['started_at'],
                 'finished_at' => $renewal['finished_at'] !== null ? (string) $renewal['finished_at'] : null,
                 'expires_at' => $renewal['expires_at'] !== null ? (string) $renewal['expires_at'] : null,
-                'message' => $renewal['message'] !== null ? (string) $renewal['message'] : null,
+                'message' => $renewal['message'] !== null ? Sanitizer::display((string) $renewal['message']) : null,
             ],
         ]);
     }

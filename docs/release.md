@@ -61,6 +61,15 @@ Para uma tag `vX.Y.Z`, o instalador baixa o artefato `tinypanel-vX.Y.Z.tar.gz` e
 
 Antes de atualizar, faça backup de `$PANEL_DIR/data/` e de `/etc/tinypanel/` em local restrito e confirme que o backup pode ser lido. O primeiro diretório contém o estado persistente (incluindo as tabelas `panel_domains` e `settings`); o segundo contém a configuração local e a chave de criptografia. Execute a atualização com a versão desejada e confirme o estado de `tinypanel.service`, `tinypanel-proxy.service`, `/health` e os verificadores de fase.
 
+O backup guarda o banco, o store cifrado e a chave de criptografia: ele é um segredo. O comando abaixo cria o diretório e o arquivo com permissão restrita ao root:
+
+```bash
+sudo install -d -m 0700 -o root -g root /var/backups/tinypanel
+sudo tar -C / -czf "/var/backups/tinypanel/$(date +%Y%m%d-%H%M%S).tgz" \
+  opt/tinypanel/data etc/tinypanel
+sudo chmod 0600 /var/backups/tinypanel/*.tgz
+```
+
 ## Primeiro acesso por IP
 
 O instalador publica o painel em `http://<ip-publico>:<porta>` (porta padrão `8080`) e imprime a URL de acesso ao final. Esse é o caminho padrão e não exige DNS, certificado ou configuração manual de proxy.
